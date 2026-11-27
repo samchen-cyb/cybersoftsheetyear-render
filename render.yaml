@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: cybersoftsheetyear
+    runtime: docker
+    plan: free
+    region: singapore
+    autoDeployTrigger: 'off'
+    healthCheckPath: /api/health
+    envVars:
+      - key: Game__AdminPin
+        sync: false

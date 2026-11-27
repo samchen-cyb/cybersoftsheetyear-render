@@ -1,0 +1,9 @@
+**
+!Dockerfile
+!start-render.sh
+!app/
+!app/YearEndRanch.dll
+!app/YearEndRanch.deps.json
+!app/YearEndRanch.runtimeconfig.json
+!app/wwwroot/
+!app/wwwroot/**
