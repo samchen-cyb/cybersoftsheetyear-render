@@ -31,6 +31,8 @@ const COUNTDOWN_MS = 3200;
 const RANK_POINTS = (rank: number) => (rank === 1 ? 100 : rank === 2 ? 80 : rank === 3 ? 60 : rank <= 10 ? 40 : 10);
 const WOLF_GRACE_MS = 600;
 const CROSS_MS: Record<1 | 2 | 3, number> = { 1: 3400, 2: 2500, 3: 1800 };
+/** first jump: 0.55 × the slowest crossing (1870 ms) plus a beat, so no sheep appears mid-field */
+const FLOCK_LEAD_MS = 2400;
 
 type CountG = { game: 'count'; sub: 'flock' | 'answer' | 'reveal'; endsAt?: number; actual: number; jumps: Jump[]; startAt: number;
   guesses: Map<string, { v: number; at: number }>; top10: RankRow[]; mine: Map<string, { rank: number; pts: number }> };
@@ -538,7 +540,9 @@ export class GameEngine {
       case 'count': {
         const actual = 38 + Math.floor(Math.random() * 25);
         const jumps: Jump[] = [];
-        let t = 400;
+        // a jump time is when the sheep is over the fence; it enters at the left edge 0.55 × its crossing time
+        // earlier, so the first jump waits long enough for even the slowest sheep to walk in from the edge
+        let t = FLOCK_LEAD_MS;
         while (jumps.length < actual) {
           const burst = 1 + Math.floor(Math.random() * 4);
           const speed = (1 + Math.floor(Math.random() * 3)) as 1 | 2 | 3;

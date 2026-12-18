@@ -279,7 +279,9 @@ public sealed partial class GameEngine
             {
                 var actual = 38 + rnd.Next(25);
                 var jumps = new List<(long T, int Speed, int Lane)>();
-                double t = 400;
+                // a jump time is when the sheep is over the fence; it enters at the left edge 0.55 × its crossing time
+                // earlier, so the first jump waits long enough for even the slowest sheep to walk in from the edge
+                double t = FlockLeadMs;
                 while (jumps.Count < actual)
                 {
                     var burst = 1 + rnd.Next(4);
