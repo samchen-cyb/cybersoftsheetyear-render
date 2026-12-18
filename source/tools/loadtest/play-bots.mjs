@@ -79,9 +79,13 @@ function nextRing(rings, skill) {
  */
 function spiralBeads(from, upto, skill, seed) {
   const out = [];
+  // fills the cone first, then a wide base that narrows towards a curl on top (cone wall: r = 1 + y / 2.35)
+  const climb = 0.075 + skill * 0.03;
   for (let i = from; i < upto; i++) {
-    const t = i * 0.045, r = Math.max(0.05, 0.78 - t * (0.018 + (1 - skill) * 0.02)), a = t * 2.6 + seed;
-    out.push(Math.round(r * Math.cos(a) * 1000), Math.round((-0.6 + t * 0.1) * 1000), Math.round(r * Math.sin(a) * 1000));
+    const t = i * 0.045, y = -0.45 + t * climb;
+    const r = Math.min(0.82 * (1 + Math.min(0, y) / 2.35), Math.max(0.06, 0.8 - Math.max(0, y) * 0.24 - t * 0.004 * (1 - skill)));
+    const a = t * 2.6 + seed;
+    out.push(Math.round(r * Math.cos(a) * 1000), Math.round(y * 1000), Math.round(r * Math.sin(a) * 1000));
   }
   return out;
 }
