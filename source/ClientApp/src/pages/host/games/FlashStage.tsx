@@ -44,7 +44,7 @@ export function FlashStage({ state }: { state: FlashState }) {
               </div>
             ))}
           </div>
-          <RoundRows rows={state.top10} value={r => `${r.value} ms`} title="目前平均前 10 名" />
+          <RoundRows rows={state.top10} value={r => `${r.value} ms`} title="目前最快前 10 名" />
         </div>
       </div>
     );

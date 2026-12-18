@@ -45,7 +45,7 @@ export function onAudioReady(f: () => void): () => void {
   return () => readyListeners.delete(f);
 }
 
-/** Pull the music down under a big effect (fanfare, howl) and let it swell back. */
+/** Pull the music down under a big effect (fanfare) and let it swell back. */
 export function duck(depth = 0.3, hold = 1.2) {
   const a = getAudio();
   if (!a || !duckNode) return;

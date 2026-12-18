@@ -2,10 +2,9 @@ import { useEffect, useRef } from 'react';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import { useGame, useRemaining } from '../../hooks/useGame';
 import { Sheep } from '../../components/svg/Sheep';
-import { WolfHead } from '../../components/svg/Wolf';
-import { EarTag, Fence, QuizShape, Scissors } from '../../components/svg/Props';
+import { EarTag, Fence, Scissors } from '../../components/svg/Props';
 import { Zap } from 'lucide-react';
-import { Doodle, Wand, WizardHat } from '../../components/svg/Fun';
+import { Doodle } from '../../components/svg/Fun';
 import { SwirlImage, artTop } from '../../components/SwirlImage';
 import { RULES } from '../../lib/rules';
 import { GAME_NAMES, isTrial, stageOf, type GameId, type RankRow } from '../../services/IGameClient';
@@ -14,11 +13,8 @@ import { sfx } from './sound';
 function Illustration({ game }: { game: GameId }) {
   switch (game) {
     case 'count': return <div className="flex items-end"><Sheep pose="jump" tagColor={2} className="w-[55%]" /><Fence className="w-[40%]" /></div>;
-    case 'quiz': return <div className="grid grid-cols-2 gap-[2cqh] p-[2cqh]">{([0, 1, 2, 3] as const).map(k => <QuizShape key={k} kind={k} />)}</div>;
     case 'race': return <Sheep pose="run" tagColor={6} className="w-full" />;
     case 'shear': return <div className="relative"><Sheep tagColor={5} className="w-full" /><Scissors open={0.6} className="absolute -bottom-[10%] -left-[10%] w-1/2" /></div>;
-    case 'wolf': return <WolfHead view="front" eyes="red" className="w-full" />;
-    case 'lottery': return <div className="flex items-end"><WolfHead view="front" eyes="open" jaw className="w-1/2" /><Sheep pose="startled" tagColor={1} className="w-1/2" /></div>;
     case 'icecream': return <SwirlImage className="mx-auto h-[46cqh]" alt="示範霜淇淋" />;
     case 'herd': return (
       <div className="flex items-end justify-center">
@@ -32,13 +28,6 @@ function Illustration({ game }: { game: GameId }) {
       </div>
     );
     case 'circle': return <Doodle points={CIRCLE_DEMO} className="w-full" />;
-    case 'duel': return (
-      <div className="relative">
-        <Sheep pose="idle" tagColor={8} className="w-full" />
-        <WizardHat className="absolute left-[52%] top-[-30%] w-[42%] rotate-12" />
-        <Wand className="absolute -bottom-[4%] right-[-8%] w-[55%] -rotate-[25deg]" />
-      </div>
-    );
   }
 }
 
@@ -110,16 +99,12 @@ function RowTag({ row }: { row: RankRow }) {
 
 const VALUE_UNIT: Record<GameId, (r: RankRow) => string> = {
   count: r => `猜 ${r.value}${r.detail ? `，${r.detail}` : ''}`,
-  quiz: r => `${r.value} 分`,
   herd: r => `${r.value} 分${r.detail ? `・${r.detail}` : ''}`,
-  flash: r => `平均 ${r.value} ms`,
+  flash: r => `最快 ${r.value} ms`,
   race: r => r.detail ?? `${r.value} 步`,
   shear: r => `${r.value} 撮`,
-  wolf: r => `${r.value} 步`,
-  lottery: r => `${r.value}`,
   icecream: r => `${r.value.toFixed(1)} cm${r.detail ? `・${r.detail}` : ''}`,
   circle: r => `${r.value.toFixed(1)} 分`,
-  duel: r => `${r.value} 次${r.detail ? `・${r.detail}` : ''}`,
 };
 
 /** Podium for 1–3, two columns for 4–10. All top-10 badges are gold. */
@@ -128,18 +113,11 @@ export function RoundResultView({ game, rows }: { game: GameId; rows: RankRow[] 
   const trial = isTrial(useGame().snapshot?.phase);
   if (rows.some(r => r.art?.length)) return <ArtResultView game={game} rows={rows} />;
   const st = useStageTitle(game);
-  const { snapshot } = useGame();
-  const duel = snapshot?.game?.game === 'duel' ? snapshot.game : null;
   const podium = [rows[1], rows[0], rows[2]];
   const heights = ['11cqh', '15cqh', '8cqh'];
   return (
     <div className="flex h-full flex-col px-[4%]">
-      <h1 className="font-display text-center" style={{ fontSize: 'var(--fs-host-h1)' }}>{st.name}　{trial ? '試玩結果（不計分）' : duel ? '施咒最多前 10 名' : '前 10 名'}</h1>
-      {duel && (
-        <p className="text-center font-black text-gold" style={{ fontSize: 'var(--fs-host-h2)' }}>
-          {duel.pos === 0 ? '平手！兩院各得 40 分' : `${duel.teams[duel.pos > 0 ? 0 : 1].name} 獲勝！`}
-        </p>
-      )}
+      <h1 className="font-display text-center" style={{ fontSize: 'var(--fs-host-h1)' }}>{st.name}　{trial ? '試玩結果（不計分）' : '前 10 名'}</h1>
       {rows.length === 0 ? (
         <p className="m-auto" style={{ fontSize: 'var(--fs-host-h2)' }}>這一局沒有人參加</p>
       ) : (

@@ -3,7 +3,7 @@
 import { GameEngine, type EngineSave, type Target } from './gameEngine';
 import { MockBots } from './mockBots';
 import {
-  type AdminCommand, type AdminLoginResult, type Choice, type CommandResult, type ConnectionStatus, type IGameClient, type TapGame,
+  type AdminCommand, type AdminLoginResult, type CommandResult, type ConnectionStatus, type IGameClient, type TapGame,
   type RegisterResult, type ResumeResult, type Role, type ServerEvents, type Snapshot, type Unsubscribe,
 } from './IGameClient';
 import { TapBatcher } from './tapBatcher';
@@ -91,13 +91,11 @@ class Leader {
         return (r ? { ok: true, ...r } : { ok: false, error: 'invalid-token' }) satisfies ResumeResult;
       }
       case 'SubmitCount': return e.submitCount(from, Number(args[0]));
-      case 'AnswerQuiz': return e.answerQuiz(from, Number(args[0]), Number(args[1]) as Choice);
       case 'SendTaps': return e.sendTaps(from, args[0] as TapGame, Number(args[1]), Number(args[2]));
       case 'AnswerHerd': return e.answerHerd(from, Number(args[0]), Number(args[1]));
       case 'SubmitFlash': return e.submitFlash(from, Number(args[0]), Number(args[1]));
       case 'SubmitIcecream': return e.submitIcecream(from, Number(args[0]), Number(args[1]), args[2] as number[], Number(args[3]), Number(args[4]));
       case 'SubmitCircle': return e.submitCircle(from, args[0] as number[]);
-      case 'WolfHold': e.wolfHold(from, !!args[0]); return null;
       case 'AdminLogin': {
         const f = this.pinFails.get(from) ?? { n: 0, until: 0 };
         if (Date.now() < f.until) return { ok: false, error: '錯誤太多次，請稍後再試', lockedUntil: f.until } satisfies AdminLoginResult;
@@ -131,7 +129,6 @@ export class MockGameClient implements IGameClient {
   private handlers = new Map<keyof ServerEvents, Set<(p: never) => void>>();
   private statusHandlers = new Set<(s: ConnectionStatus) => void>();
   private batcher = new TapBatcher(async (game, seq, delta) => { await this.call('SendTaps', game, seq, delta); });
-  private lastHold: boolean | null = null;
   private timers: ReturnType<typeof setInterval>[] = [];
 
   async connect(role: Role) {
@@ -166,7 +163,7 @@ export class MockGameClient implements IGameClient {
   private markOnline(isNewLeader: boolean) {
     const wasKnown = this.leaderKnown;
     this.leaderKnown = true;
-    if (wasKnown && isNewLeader) { this.setStatus('reconnecting'); this.lastHold = null; }
+    if (wasKnown && isNewLeader) { this.setStatus('reconnecting'); }
     this.setStatus('online');
   }
 
@@ -209,7 +206,6 @@ export class MockGameClient implements IGameClient {
   }
 
   private dispatch(event: keyof ServerEvents, payload: unknown) {
-    if (event === 'Snapshot') this.lastHold = null;
     // structured clone keeps local delivery identical to cross-tab delivery
     const p = structuredClone(payload);
     this.handlers.get(event)?.forEach(h => (h as (x: unknown) => void)(p));
@@ -246,19 +242,13 @@ export class MockGameClient implements IGameClient {
 
   hello() { return this.call<Snapshot>('Hello'); }
   register(empNo: string, nickname: string) { return this.call<RegisterResult>('Register', empNo, nickname); }
-  resume(token: string) { this.lastHold = null; return this.call<ResumeResult>('Resume', token); }
+  resume(token: string) { return this.call<ResumeResult>('Resume', token); }
   submitCount(value: number) { return this.safe('SubmitCount', value); }
-  answerQuiz(index: number, choice: Choice) { return this.safe('AnswerQuiz', index, choice); }
   tap(game: TapGame, n = 1) { this.batcher.add(game, n); }
   answerHerd(index: number, choice: number) { return this.safe('AnswerHerd', index, choice); }
   submitFlash(round: number, ms: number) { return this.safe('SubmitFlash', round, ms); }
   submitIcecream(piece: number, from: number, beads: number[], flavor: number, status: 0 | 1 | 2) { return this.safe('SubmitIcecream', piece, from, beads, flavor, status); }
   submitCircle(points: number[]) { return this.safe('SubmitCircle', points); }
-  setWolfHold(holding: boolean) {
-    if (this.lastHold === holding) return;
-    this.lastHold = holding;
-    this.call('WolfHold', holding, Date.now()).catch(() => { this.lastHold = null; });
-  }
   adminLogin(pin: string) { return this.call<AdminLoginResult>('AdminLogin', pin); }
   command(cmd: AdminCommand) { return this.safe('AdminCommand', cmd); }
 

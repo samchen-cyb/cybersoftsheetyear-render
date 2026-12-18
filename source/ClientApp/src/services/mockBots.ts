@@ -1,6 +1,5 @@
-// Simulated players for mock previews, so the host walls, lanes and pen have life.
+// Simulated players for mock previews, so the host walls and lanes have life.
 import type { GameEngine } from './gameEngine';
-import { type Choice } from './IGameClient';
 import { BEAD_MS, Swirl, botAim, packBeads } from './softServe';
 
 /** a bot's ice cream in progress */
@@ -9,7 +8,7 @@ interface BotPiece { no: number; sim: Swirl; startAt: number; stopAt: number; se
 const SURNAMES = '陳林黃張李王吳劉蔡楊許鄭謝郭洪曾邱廖賴周';
 const GIVEN = ['怡君', '志豪', '雅婷', '家豪', '淑芬', '建宏', '佳穎', '宗翰', '惠雯', '俊傑', '雅雯', '冠廷', '詩涵', '承恩', '欣怡', '柏翰'];
 
-interface Bot { conn: string; id: string; skill: number; react: number; batchSeq: number; acc: number; lastSend: number; plan: Map<string, number>; ice?: BotPiece }
+interface Bot { conn: string; id: string; skill: number; batchSeq: number; acc: number; lastSend: number; plan: Map<string, number>; ice?: BotPiece }
 
 export class MockBots {
   private bots: Bot[] = [];
@@ -33,7 +32,7 @@ export class MockBots {
   }
 
   private mk(conn: string, id: string): Bot {
-    return { conn, id, skill: .55 + Math.random() * .45, react: Math.random() < .8 ? 150 + Math.random() * 350 : 700 + Math.random() * 900,
+    return { conn, id, skill: .55 + Math.random() * .45,
       batchSeq: 0, acc: 0, lastSend: 0, plan: new Map() };
   }
 
@@ -65,21 +64,9 @@ export class MockBots {
             if (now >= at) e.submitCount(b.conn, Math.max(0, g.actual + Math.round((Math.random() - .5) * 18)));
           }
           break;
-        case 'quiz':
-          if (g.sub === 'question' && !g.answers.has(b.id)) {
-            const key = 'q' + g.index;
-            const at = b.plan.get(key) ?? b.plan.set(key, now + 900 + Math.random() * 7500).get(key)!;
-            if (now >= at) {
-              const q = g.bank[g.index];
-              const c = (Math.random() < .62 * b.skill + .2 ? q.answer : Math.floor(Math.random() * 4)) as Choice;
-              e.answerQuiz(b.conn, g.index, c);
-            }
-          }
-          break;
         case 'race':
-        case 'shear':
-        case 'duel': {
-          const rate = (g.game === 'race' ? 5.2 : g.game === 'duel' ? 7 : 8.5) * b.skill;
+        case 'shear': {
+          const rate = (g.game === 'race' ? 5.2 : 8.5) * b.skill;
           b.acc += rate * 0.1 * (0.6 + Math.random() * 0.8);
           if (now - b.lastSend >= 180 && b.acc >= 1) {
             const d = Math.floor(b.acc);
@@ -147,14 +134,6 @@ export class MockBots {
             pts.push(Math.round(500 + rr * Math.cos(t) * sq), Math.round(500 + rr * Math.sin(t)));
           }
           e.submitCircle(b.conn, pts);
-          break;
-        }
-        case 'wolf': {
-          if (!g.alive.has(b.id)) break;
-          const holding = g.since.has(b.id);
-          if (g.sub === 'green' && !holding && Math.random() < .25) e.wolfHold(b.conn, true);
-          else if (g.sub === 'yellow' && holding && Math.random() < .08 * b.skill) e.wolfHold(b.conn, false);
-          else if (g.sub === 'red' && holding && now - g.lightStart > b.react) e.wolfHold(b.conn, false);
           break;
         }
       }

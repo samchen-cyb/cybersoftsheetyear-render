@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, Delete, ExternalLink, GripVertical, Lock, LockKeyhole, Plus, Save, TriangleAlert, Users } from 'lucide-react';
+import { ArrowDown, ArrowUp, Delete, ExternalLink, Lock, LockKeyhole, Plus, Save, TriangleAlert, Users } from 'lucide-react';
 import { useGame } from '../../hooks/useGame';
 import { ArmButton, Modal, PaperCard, StatusLight, ToyButton } from '../../components/ui';
 import { EarTag, QuizShape } from '../../components/svg/Props';
 import { adminPin } from '../../lib/storage';
 import {
   CONFIRM_TOKEN, GAME_NAMES, GAME_ORDER, isTrial, stageName, stageOf,
-  type AdminCommand, type Choice, type GameId, type HerdQuestion, type QuizQuestion, type Snapshot, type Stage,
+  type AdminCommand, type Choice, type GameId, type HerdQuestion, type Snapshot, type Stage,
 } from '../../services/IGameClient';
 
 export default function AdminPage() {
@@ -91,17 +91,15 @@ function nextAction(s: Snapshot): { label: string; disabled?: boolean } {
   const next = nextStage ? stageName(nextStage) : null;
   switch (p.kind) {
     case 'lobby': return next ? { label: `開始：${next}` } : { label: '全部關卡都玩過了', disabled: true };
-    case 'rules': return p.game === 'lottery' ? { label: '進入羊圈' } : { label: '開始 3-2-1 倒數' };
+    case 'rules': return { label: '開始 3-2-1 倒數' };
     case 'countdown': return { label: '倒數中…', disabled: true };
     case 'roundResult': return p.trial ? { label: '試玩結束，回到規則卡' } : { label: '顯示累積總分榜' };
     case 'leaderboard': return next ? { label: `下一關：${next}` } : { label: '回到大廳' };
     case 'playing':
       if (!g) return { label: '…', disabled: true };
       if (g.game === 'count') return { label: g.sub === 'flock' ? '跳到作答' : g.sub === 'answer' ? '公布答案' : '顯示本局 Top 10' };
-      if (g.game === 'quiz') return { label: g.sub === 'question' ? '公布答案' : g.index + 1 < g.total ? `下一題（${g.index + 2}/${g.total}）` : '顯示本局 Top 10' };
       if (g.game === 'herd') return { label: g.sub === 'question' ? '公布結果' : g.index + 1 < g.total ? `下一題（${g.index + 2}/${g.total}）` : '顯示本局 Top 10' };
       if (g.game === 'flash') return { label: `提前結束（目前第 ${g.round}/${g.total} 輪），顯示 Top 10` };
-      if (g.game === 'lottery') return g.sub === 'drawing' ? { label: '抽獎中…', disabled: true } : { label: g.sub === 'pen' ? '抽獎' : '再抽一輪' };
       return { label: '結束本局，顯示 Top 10' };
   }
 }
@@ -122,7 +120,7 @@ const PHASE_LABEL: Record<Snapshot['phase']['kind'], string> = {
 function Console() {
   const { snapshot, status } = useGame();
   const { run, toast } = useCommand();
-  const [tab, setTab] = useState<'live' | 'stages' | 'quiz' | 'herd' | 'lottery'>('live');
+  const [tab, setTab] = useState<'live' | 'stages' | 'herd'>('live');
   if (!snapshot) return <p className="p-8">載入中…</p>;
   const p = snapshot.phase;
   const st = stageOf(snapshot);
@@ -143,7 +141,7 @@ function Console() {
           </ToyButton>
         </div>
         <nav className="mx-auto mt-2 flex max-w-[1400px] gap-2" role="tablist">
-          {([['live', '現場主控台'], ['stages', '關卡編排'], ['quiz', '快問快答題庫管理'], ['herd', '羊群心理學題庫'], ['lottery', '抽獎與中獎紀錄']] as const).map(([k, l]) => (
+          {([['live', '現場主控台'], ['stages', '關卡編排'], ['herd', '羊群心理學題庫']] as const).map(([k, l]) => (
             <ToyButton key={k} role="tab" aria-selected={tab === k} tone={tab === k ? 'gold' : 'paper'} className="px-5" onClick={() => setTab(k)}>{l}</ToyButton>
           ))}
         </nav>
@@ -152,9 +150,7 @@ function Console() {
       <div className="mx-auto max-w-[1400px] p-4">
         {tab === 'live' && <LiveDesk snapshot={snapshot} run={run} />}
         {tab === 'stages' && <StageEditor snapshot={snapshot} run={run} />}
-        {tab === 'quiz' && <QuizTab run={run} locked={snapshot.game?.game === 'quiz'} />}
         {tab === 'herd' && <HerdTab run={run} locked={snapshot.game?.game === 'herd' && snapshot.phase.kind === 'playing'} />}
-        {tab === 'lottery' && <LotteryPanel snapshot={snapshot} run={run} />}
       </div>
 
       {toast && (
@@ -163,11 +159,6 @@ function Console() {
       )}
     </div>
   );
-}
-
-function QuizTab({ run, locked }: { run: Run; locked: boolean }) {
-  const { admin } = useGame();
-  return admin ? <QuizEditor quiz={admin.quiz} run={run} locked={locked} /> : null;
 }
 
 // ───────────────────────────── live desk ─────────────────────────────
@@ -204,12 +195,12 @@ function LiveDesk({ snapshot, run }: { snapshot: Snapshot; run: Run }) {
             <ToyButton tone="gold" disabled={act.disabled} className="px-4 text-3xl font-black" style={{ minHeight: 96 }} onClick={() => void run({ type: 'advance' }, act.label)}>
               {act.label}
             </ToyButton>
-            {p.kind === 'rules' && p.game !== 'lottery' && (
+            {p.kind === 'rules' && (
               <ToyButton tone="grass" className="px-4 text-xl font-black" style={{ minHeight: 64 }} onClick={() => void run({ type: 'startTrial' }, '試玩開始倒數')}>
                 先試玩一次（不計分）
               </ToyButton>
             )}
-            {isTrial(p) && <p className="rounded-[10px] border-2 px-3 py-2 font-black" style={{ borderColor: 'var(--c-caution)', background: 'rgba(255,217,102,.25)' }}>試玩局進行中：不加分、不產生決賽者，這一關也不會標記為完成。</p>}
+            {isTrial(p) && <p className="rounded-[10px] border-2 px-3 py-2 font-black" style={{ borderColor: 'var(--c-caution)', background: 'rgba(255,217,102,.25)' }}>試玩局進行中：不加分，這一關也不會標記為完成。</p>}
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <ToyButton className="px-3" disabled={!cur || p.kind === 'playing' || p.kind === 'countdown'} onClick={() => void run({ type: 'showRules' }, '已顯示規則')}>顯示規則</ToyButton>
               <ToyButton className="px-3" disabled={p.kind !== 'rules'} onClick={() => void run({ type: 'startCountdown' }, '開始倒數')}>開始倒數</ToyButton>
@@ -218,7 +209,6 @@ function LiveDesk({ snapshot, run }: { snapshot: Snapshot; run: Run }) {
             </div>
           </PaperCard>
           <LiveStats snapshot={snapshot} />
-          {cur === 'lottery' && <LotteryPanel snapshot={snapshot} run={run} compact />}
         </div>
 
         <PaperCard className="p-3">
@@ -242,7 +232,6 @@ function LiveDesk({ snapshot, run }: { snapshot: Snapshot; run: Run }) {
 
 function GameList({ snapshot, run }: { snapshot: Snapshot; run: Run }) {
   const [raceMode, setRaceMode] = useState(snapshot.options.raceMode);
-  const [finalists, setFinalists] = useState(snapshot.options.wolfFinalists);
   const p = snapshot.phase;
   const busy = p.kind === 'playing' || p.kind === 'countdown';
   return (
@@ -258,7 +247,7 @@ function GameList({ snapshot, run }: { snapshot: Snapshot; run: Run }) {
               <span className="min-w-0 flex-1 truncate font-black">{stageName(stg)}</span>
               <span className="text-sm text-on-soft">{isCur ? '目前' : done ? '完成' : ''}</span>
               <ToyButton className="px-3 text-sm" disabled={busy}
-                onClick={() => void run({ type: 'selectStage', id: stg.id, options: { raceMode, wolfFinalists: finalists } }, `已選 ${stageName(stg)}`)}>
+                onClick={() => void run({ type: 'selectStage', id: stg.id, options: { raceMode } }, `已選 ${stageName(stg)}`)}>
                 選擇
               </ToyButton>
             </div>
@@ -273,12 +262,6 @@ function GameList({ snapshot, run }: { snapshot: Snapshot; run: Run }) {
                 ))}
               </div>
             )}
-            {stg.game === 'wolf' && (
-              <label className="mt-2 flex items-center gap-2 pl-8 text-sm">
-                決賽人數
-                <input type="number" min={1} max={100} value={finalists} onChange={e => setFinalists(+e.target.value)} className="num-tab w-20 px-2" />
-              </label>
-            )}
           </div>
         );
       })}
@@ -291,7 +274,7 @@ function StageEditor({ snapshot, run }: { snapshot: Snapshot; run: Run }) {
   const stages = snapshot.stages;
   const k = snapshot.phase.kind;
   const lockedId = snapshot.current && (k === 'rules' || k === 'countdown' || k === 'playing' || k === 'roundResult') ? snapshot.current : null;
-  const [game, setGame] = useState<GameId>('lottery');
+  const [game, setGame] = useState<GameId>('count');
   const [title, setTitle] = useState('');
   const move = (i: number, d: -1 | 1) => {
     const ids = stages.map(x => x.id);
@@ -302,7 +285,7 @@ function StageEditor({ snapshot, run }: { snapshot: Snapshot; run: Run }) {
     <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
       <PaperCard className="p-4">
         <h2 className="mb-1 font-black">今晚的關卡順序（<span className="num-tab">{stages.length}</span> 關）</h2>
-        <p className="mb-3 text-on-soft">同一種遊戲可以重複加入（例如抽獎分三輪）。進行中的關卡會鎖定，不能刪除或移動。</p>
+        <p className="mb-3 text-on-soft">同一種遊戲可以重複加入。進行中的關卡會鎖定，不能刪除或移動。</p>
         <ol className="flex flex-col gap-2">
           {stages.map((stg, i) => (
             <StageRow key={stg.id} stage={stg} no={i + 1} run={run}
@@ -320,14 +303,14 @@ function StageEditor({ snapshot, run }: { snapshot: Snapshot; run: Run }) {
             {GAME_ORDER.map(g => <option key={g} value={g}>{GAME_NAMES[g]}</option>)}
           </select>
         </label>
-        <label className="flex flex-col gap-1">顯示名稱（選填，例如「抽獎：頭獎」）
+        <label className="flex flex-col gap-1">顯示名稱（選填，例如「數羊挑戰賽」）
           <input value={title} maxLength={20} onChange={e => setTitle(e.target.value)} placeholder={GAME_NAMES[game]} className="px-3 text-lg" />
         </label>
         <ToyButton tone="gold" className="flex items-center justify-center gap-2 font-black" disabled={stages.length >= 30}
           onClick={async () => { if (await run({ type: 'stageAdd', game, title: title.trim() || undefined }, `已加入 ${title.trim() || GAME_NAMES[game]}`)) setTitle(''); }}>
           <Plus className="size-5" strokeWidth={3} />加到最後
         </ToyButton>
-        <p className="text-sm text-on-soft">分數照常累計。同一份快問快答題庫會在每個快問快答關卡使用，羊群心理學也一樣；抽獎的獎項與人數在「抽獎與中獎紀錄」設定。</p>
+        <p className="text-sm text-on-soft">分數照常累計。每一關「羊群心理學」都使用同一份題庫。</p>
       </PaperCard>
     </div>
   );
@@ -358,7 +341,6 @@ function StageRow({ stage, no, done, current, locked, canUp, canDown, onUp, onDo
   );
 }
 
-const LIGHT = { green: { c: '#3DDC84', t: '綠燈' }, yellow: { c: '#FFD966', t: '黃燈' }, red: { c: '#E63946', t: '紅燈' } } as const;
 
 function LiveStats({ snapshot }: { snapshot: Snapshot }) {
   const { live } = useGame();
@@ -370,26 +352,8 @@ function LiveStats({ snapshot }: { snapshot: Snapshot }) {
   let body;
   switch (g.game) {
     case 'count': body = <>{big(live?.game === 'count' ? live.answered : g.answered, '已作答')}<span className="text-lg font-black">{g.sub === 'flock' ? '羊群跳柵欄中' : g.sub === 'answer' ? '作答中（15 秒）' : `答案 ${g.actual} 隻`}</span></>; break;
-    case 'quiz': body = <>{big(live?.game === 'quiz' ? live.answered : g.answered, '已作答')}<span className="text-lg font-black">第 {g.index + 1}/{g.total} 題，{g.sub === 'question' ? '作答中' : '已公布'}</span></>; break;
     case 'race': body = <>{big(live?.game === 'race' ? live.finishers : g.finishers, '抵達終點')}{big(live?.game === 'race' ? live.participants : g.participants, '參賽')}</>; break;
     case 'shear': body = big(live?.game === 'shear' ? live.totalSnips : g.totalSnips, '全場已剪（撮）'); break;
-    case 'wolf': {
-      const l = LIGHT[g.sub];
-      body = (
-        <>
-          <div className="flex items-center gap-3">
-            {(['green', 'yellow', 'red'] as const).map(k => (
-              <span key={k} className="size-9 rounded-full border-2 border-line" style={{ background: g.sub === k ? LIGHT[k].c : 'transparent', boxShadow: g.sub === k ? `0 0 14px ${LIGHT[k].c}` : undefined }} />
-            ))}
-            <span className="text-2xl font-black" style={{ color: l.c }}>{l.t}</span>
-          </div>
-          {big(`${live?.game === 'wolf' ? live.alive : g.alive}/${g.participants}`, '存活')}
-          {big(g.finalistsTarget, '目標決賽人數')}
-          <span className="text-lg font-black">第 {g.round} 回合</span>
-        </>
-      );
-      break;
-    }
     case 'icecream': body = <>{big(live?.game === 'icecream' ? live.players : g.players, '已出手')}{big(`${live?.game === 'icecream' ? live.highest : g.highest} 球`, '目前最高')}</>; break;
     case 'herd': body = <>{big(live?.game === 'herd' ? live.answered : g.answered, '已作答')}<span className="text-lg font-black">第 {g.index + 1}/{g.total} 題，{g.sub === 'question' ? '作答中' : '已公布'}</span></>; break;
     case 'flash': {
@@ -398,12 +362,6 @@ function LiveStats({ snapshot }: { snapshot: Snapshot }) {
       break;
     }
     case 'circle': body = <>{big(live?.game === 'circle' ? live.attempts : g.attempts, '全場已畫')}{big((live?.game === 'circle' ? live.top10 : g.top10)[0]?.value.toFixed(1) ?? '–', '目前最高分')}</>; break;
-    case 'duel': {
-      const pos = live?.game === 'duel' ? live.pos : g.pos;
-      body = <>{big(`${Math.round(pos * 100)}`, pos >= 0 ? `${g.teams[0].name}領先` : `${g.teams[1].name}領先`)}{big(g.teams[0].members, g.teams[0].name)}{big(g.teams[1].members, g.teams[1].name)}</>;
-      break;
-    }
-    case 'lottery': body = <>{big(g.poolSize, '符合資格')}<span className="text-lg font-black">{g.sub === 'pen' ? '羊圈待命' : g.sub === 'drawing' ? '抽獎中' : '已揭曉'}</span></>; break;
   }
   return <PaperCard className="flex flex-wrap items-center gap-x-10 gap-y-3 p-5">{body}</PaperCard>;
 }
@@ -431,7 +389,7 @@ function DangerZone({ snapshot, run }: { snapshot: Snapshot; run: Run }) {
     { label: '強制結束本局', enabled: p.kind === 'playing', title: `強制結束「${name}」？`, body: '立即停止這一局，以目前成績計分並顯示本局 Top 10。', confirm: '結束本局', cmd: { type: 'showRoundResult' }, ok: '已結束本局' },
     { label: '跳過關卡', enabled: !!cur, title: `跳過「${name}」？`, body: '這一關已發出的分數會收回，直接顯示累積總分榜，並標記為已完成。', confirm: '跳過這一關', cmd: { type: 'skipGame', confirmToken: CONFIRM_TOKEN }, ok: '已跳過' },
     { label: '重置本局', enabled: !!cur, title: `重置「${name}」？`, body: '收回這一關已發出的分數，回到規則卡，可以重新開始這一關。', confirm: '重置本局', cmd: { type: 'forceReset', scope: 'round', confirmToken: CONFIRM_TOKEN }, ok: '已重置本局' },
-    { label: '重置全場分數與中獎紀錄', enabled: true, title: '重置全場分數與中獎紀錄？', body: '所有人的分數歸零，決賽者與中獎紀錄一併清除，回到大廳。報到的玩家會保留。', confirm: '全部重置', typed: '重置', cmd: { type: 'forceReset', scope: 'all', confirmToken: CONFIRM_TOKEN }, ok: '已重置全場' },
+    { label: '重置全場分數', enabled: true, title: '重置全場分數？', body: '所有人的分數歸零，回到大廳。報到的玩家會保留。', confirm: '全部重置', typed: '重置', cmd: { type: 'forceReset', scope: 'all', confirmToken: CONFIRM_TOKEN }, ok: '已重置全場' },
   ];
   return (
     <section className="rounded-[var(--r-card)] border-2 p-4" style={{ borderColor: 'var(--seal)', background: 'rgba(158,27,36,.10)' }} aria-labelledby="danger-title">
@@ -470,75 +428,6 @@ function ConfirmModal({ danger, onClose, run }: { danger: Danger | null; onClose
         </div>
       )}
     </Modal>
-  );
-}
-
-// ───────────────────────────── quiz editor ─────────────────────────────
-function QuizEditor({ quiz, run, locked }: { quiz: QuizQuestion[]; run: Run; locked: boolean }) {
-  const [sel, setSel] = useState<string | null>(quiz[0]?.id ?? null);
-  const [draft, setDraft] = useState<QuizQuestion | null>(null);
-  const [drag, setDrag] = useState<string | null>(null);
-  const current = quiz.find(q => q.id === sel) ?? null;
-  useEffect(() => { setDraft(current ? structuredClone(current) : null); }, [sel, current?.text, current?.answer, current?.options.join('|')]);
-  const blank = (): QuizQuestion => ({ id: 'n' + Date.now().toString(36), text: '', options: ['', '', '', ''], answer: 0 });
-  return (
-    <div className="grid gap-4 lg:grid-cols-[1fr_1.2fr]">
-      <PaperCard className="p-4">
-        <div className="mb-3 flex flex-wrap items-center gap-3">
-          <h2 className="font-black">題目（<span className="num-tab">{quiz.length}</span>）</h2>
-          {locked && <span className="rounded-full px-3 py-1 font-black" style={{ background: 'var(--seal)', color: 'var(--c-paper)' }}>快問快答進行中，暫停編輯</span>}
-          <ToyButton className="ml-auto flex items-center gap-1 px-4" disabled={locked} onClick={() => { const b = blank(); setSel(null); setDraft(b); }}>
-            <Plus className="size-4" strokeWidth={3} />新增
-          </ToyButton>
-          <ArmButton label="還原預設 10 題" onConfirm={() => void run({ type: 'quizRestoreDefaults' }, '已還原預設題庫')} />
-        </div>
-        <ol className="flex flex-col gap-2">
-          {quiz.map((q, i) => (
-            <li key={q.id} draggable={!locked}
-              onDragStart={() => setDrag(q.id)} onDragOver={e => e.preventDefault()}
-              onDrop={() => {
-                if (!drag || drag === q.id) return;
-                const ids = quiz.map(x => x.id).filter(x => x !== drag);
-                ids.splice(ids.indexOf(q.id), 0, drag);
-                void run({ type: 'quizReorder', ids }, '已調整順序');
-                setDrag(null);
-              }}
-              className="flex min-h-12 cursor-pointer items-center gap-2 rounded-[10px] border-2 px-3 py-2"
-              style={{ borderColor: sel === q.id ? 'var(--foil)' : 'var(--line)', background: sel === q.id ? 'rgba(212,175,55,.14)' : 'transparent' }} onClick={() => setSel(q.id)}>
-              <GripVertical className="size-5 shrink-0 text-on-soft" />
-              <span className="num-tab w-6">{i + 1}</span>
-              <span className="truncate">{q.text}</span>
-            </li>
-          ))}
-        </ol>
-      </PaperCard>
-      {draft && (
-        <PaperCard className="flex flex-col gap-3 p-4">
-          <h2 className="font-black">{quiz.some(q => q.id === draft.id) ? '編輯題目' : '新題目'}</h2>
-          <label className="flex flex-col gap-1">題目
-            <textarea value={draft.text} rows={2} disabled={locked} onChange={e => setDraft({ ...draft, text: e.target.value })} className="px-3 py-2" />
-          </label>
-          {draft.options.map((o, i) => (
-            <div key={i} className="flex items-center gap-2">
-              <QuizShape kind={i as Choice} className="size-9 shrink-0" />
-              <input value={o} disabled={locked} onChange={e => { const opts = [...draft.options] as QuizQuestion['options']; opts[i] = e.target.value; setDraft({ ...draft, options: opts }); }}
-                className="flex-1 px-3" aria-label={`選項 ${i + 1}`} />
-              <label className="flex min-h-11 items-center gap-2 whitespace-nowrap px-1">
-                <input type="radio" name="answer" checked={draft.answer === i} disabled={locked} onChange={() => setDraft({ ...draft, answer: i as Choice })} className="size-5 accent-[var(--foil)]" />正解
-              </label>
-            </div>
-          ))}
-          <div className="mt-2 flex gap-3">
-            <ToyButton tone="gold" disabled={locked} className="flex items-center gap-2 px-5" onClick={async () => { if (await run({ type: 'quizUpsert', question: draft }, '已儲存題目')) setSel(draft.id); }}>
-              <Save className="size-5" strokeWidth={2.5} />儲存
-            </ToyButton>
-            {quiz.some(q => q.id === draft.id) && (
-              <ArmButton label="刪除這題" onConfirm={() => void run({ type: 'quizDelete', id: draft.id }, '已刪除').then(ok => { if (ok) setSel(quiz.find(q => q.id !== draft.id)?.id ?? null); })} />
-            )}
-          </div>
-        </PaperCard>
-      )}
-    </div>
   );
 }
 
@@ -617,85 +506,6 @@ function HerdEditor({ herd, run, locked }: { herd: HerdQuestion[]; run: Run; loc
 
 const padOpts = (o: string[]) => [...o, '', '', '', ''].slice(0, 4);
 
-// ───────────────────────────── lottery ─────────────────────────────
-function LotteryPanel({ snapshot, run, compact }: { snapshot: Snapshot; run: Run; compact?: boolean }) {
-  const { admin } = useGame();
-  const cfg = admin?.lottery;
-  const [prize, setPrize] = useState(cfg?.prize ?? '頭獎');
-  const [draw, setDraw] = useState(cfg?.draw ?? 1);
-  const [pool, setPool] = useState(cfg?.pool ?? 'all');
-  const [exclude, setExclude] = useState(cfg?.excludeWinners ?? true);
-  if (!admin) return null;
-  const finalists = admin.players.filter(p => p.finalist).length;
-  const won = new Set(admin.winners.map(w => w.player.id));
-  const eligible = admin.players.filter(p => (pool === 'all' || p.finalist) && !(exclude && won.has(p.player.id))).length;
-  // the next lottery stage still to play (or the first one, to draw again)
-  const lot = snapshot.stages.find(x => x.game === 'lottery' && !snapshot.completed.includes(x.id)) ?? snapshot.stages.find(x => x.game === 'lottery');
-  const inLottery = snapshot.phase.kind === 'playing' && snapshot.game?.game === 'lottery';
-  const drawing = inLottery && snapshot.game?.game === 'lottery' && snapshot.game.sub === 'drawing';
-  const apply = () => run({ type: 'lotteryConfig', prize, draw, pool, excludeWinners: exclude }, '已套用抽獎設定');
-  return (
-    <div className={`grid gap-4 ${compact ? '' : 'lg:grid-cols-2'}`}>
-      <PaperCard className="flex flex-col gap-4 p-5">
-        <h2 className="font-black">羊圈抽獎設定</h2>
-        <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
-          <label className="flex flex-col gap-1">獎項名稱
-            <input value={prize} onChange={e => setPrize(e.target.value)} className="px-3 text-lg" />
-          </label>
-          <label className="flex flex-col gap-1">抽出人數
-            <input type="number" min={1} max={20} value={draw} onChange={e => setDraw(+e.target.value)} className="num-tab w-28 px-3 text-lg" />
-          </label>
-        </div>
-        <div className="flex flex-col gap-2">
-          <span>抽獎池</span>
-          <div className="grid grid-cols-2 gap-2" role="radiogroup">
-            {([['all', '全體玩家', admin.players.length], ['finalists', '僅限狼來了決賽者', finalists]] as const).map(([k, l, n]) => (
-              <ToyButton key={k} role="radio" aria-checked={pool === k} tone={pool === k ? 'gold' : 'paper'} className="px-3 font-black" onClick={() => setPool(k)}>
-                {l}（<span className="num-tab">{n}</span>）
-              </ToyButton>
-            ))}
-          </div>
-        </div>
-        <label className="flex min-h-12 items-center gap-3">
-          <input type="checkbox" checked={exclude} onChange={e => setExclude(e.target.checked)} className="size-6 accent-[var(--foil)]" />
-          排除已中獎者（目前 <span className="num-tab">{won.size}</span> 人）
-        </label>
-        <p className="rounded-[10px] border-2 border-line px-4 py-3 text-lg font-black">
-          符合資格：<span className="num-tab text-2xl text-gold">{eligible}</span> 人
-        </p>
-        <div className="flex gap-3">
-          <ToyButton className="flex-1" onClick={() => void apply()}>套用設定</ToyButton>
-          {inLottery ? (
-            <ToyButton tone="gold" disabled={drawing || eligible === 0} className="flex-[2] text-2xl font-black"
-              onClick={async () => { if (await apply()) await run({ type: 'lotteryDraw' }, '狼出動了'); }}>
-              {drawing ? '抽獎中…' : '抽獎！'}
-            </ToyButton>
-          ) : (
-            <ToyButton tone="gold" className="flex-[2] text-xl font-black" disabled={!lot || snapshot.phase.kind === 'playing' || snapshot.phase.kind === 'countdown'}
-              onClick={async () => { if (lot && await apply() && await run({ type: 'selectStage', id: lot.id })) await run({ type: 'startCountdown' }, '已進入羊圈'); }}>
-              {lot ? `開啟${stageName(lot)}` : '關卡清單沒有抽獎'}
-            </ToyButton>
-          )}
-        </div>
-      </PaperCard>
-      <PaperCard className="p-5">
-        <h2 className="mb-3 font-black">已中獎名單（<span className="num-tab">{admin.winners.length}</span>）</h2>
-        <ul className="flex max-h-96 flex-col gap-2 overflow-auto">
-          {admin.winners.map(w => (
-            <li key={w.player.id + w.at} className="flex min-h-12 items-center gap-3 rounded-[10px] border-2 border-line px-3">
-              <EarTag color={w.player.tagColor} className="h-6" />
-              <span className="font-black">{w.player.nickname}</span>
-              <span className="num-tab text-on-soft">{w.player.empNo}</span>
-              <span className="ml-auto text-gold">{w.prize}</span>
-            </li>
-          ))}
-          {admin.winners.length === 0 && <li className="text-on-soft">還沒有人中獎。</li>}
-        </ul>
-      </PaperCard>
-    </div>
-  );
-}
-
 // ───────────────────────────── players ─────────────────────────────
 function PlayersPanel({ run }: { run: Run }) {
   const { admin } = useGame();
@@ -721,7 +531,7 @@ function PlayersPanel({ run }: { run: Run }) {
                 <td className="px-2 font-black">{r.player.nickname}</td>
                 <td className="num-tab px-2">{r.player.empNo}</td>
                 <td className="num-tab px-2">{r.totalScore}</td>
-                <td className="px-2">{r.online ? '在線' : '離線'}{r.finalist ? '・決賽者' : ''}</td>
+                <td className="px-2">{r.online ? '在線' : '離線'}</td>
                 <td className="px-2 py-1 text-right">
                   <ArmButton label="移除" armedLabel="確認移除" className="text-sm" onConfirm={() => void run({ type: 'playerRemove', id: r.player.id }, `已移除 ${r.player.nickname}`)} />
                 </td>

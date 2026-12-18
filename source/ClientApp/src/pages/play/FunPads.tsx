@@ -1,12 +1,10 @@
-// Phone pads for the newer games: circle drawing, magic duel (the soft-serve pad is in IcecreamPad.tsx).
+// Phone pads for the newer games: circle drawing (the soft-serve pad is in IcecreamPad.tsx).
 import { useEffect, useRef, useState } from 'react';
-import { Sparkles } from 'lucide-react';
 import { useGame, useRemaining } from '../../hooks/useGame';
-import { Wand } from '../../components/svg/Fun';
-import { PaperCard, ToyButton } from '../../components/ui';
+import { PaperCard } from '../../components/ui';
 import { haptics } from '../../lib/haptics';
 import { circleScore, resample } from '../../lib/circleScore';
-import { DUEL_TEAMS, duelTeamOf, type CircleState, type DuelState, type PlayerSelf } from '../../services/IGameClient';
+import { type CircleState, type PlayerSelf } from '../../services/IGameClient';
 
 export function Secs({ endsAt }: { endsAt: number }) {
   const s = Math.ceil(useRemaining(endsAt) / 1000);
@@ -85,34 +83,6 @@ export function CirclePad({ state, self }: { state: CircleState; self: PlayerSel
         <canvas ref={cvs} className="absolute inset-0 h-full w-full touch-none" aria-label="畫圓的區域"
           onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} />
       </div>
-    </>
-  );
-}
-
-// ───────────────────────────── magic duel ─────────────────────────────
-export function DuelPad({ state, self }: { state: DuelState; self: PlayerSelf }) {
-  const { client } = useGame();
-  const mine = self.game?.game === 'duel' ? self.game : undefined;
-  const team = mine?.team ?? duelTeamOf(self.player.tagNo);
-  const [local, setLocal] = useState(0);
-  const [flash, setFlash] = useState(false);
-  const color = team ? 'var(--c-q-dia)' : 'var(--c-gold)';
-  return (
-    <>
-      <PaperCard className="p-4">
-        <div className="flex items-baseline justify-between">
-          <span className="text-fs-lg font-black" style={{ color: team ? 'var(--c-q-dia)' : '#9A6500' }}>{DUEL_TEAMS[team]}</span>
-          <Secs endsAt={state.endsAt} />
-        </div>
-        <p className="mt-1 text-fs-base">已施咒 <span className="num-tab text-fs-xl font-black">{Math.max(local, mine?.taps ?? 0)}</span> 次，看大螢幕的光束！</p>
-      </PaperCard>
-      <ToyButton aria-label="施咒" className="flex flex-1 flex-col items-center justify-center gap-4"
-        style={{ background: color, color: team ? 'var(--c-paper)' : 'var(--c-ink)' }}
-        onPointerDown={() => { haptics.tap(); setLocal(c => c + 1); setFlash(true); client.tap('duel'); }}
-        onPointerUp={() => setFlash(false)} onPointerCancel={() => setFlash(false)} onPointerLeave={() => setFlash(false)}>
-        <Wand glow={flash ? '#FFF4C2' : 'var(--c-paper)'} className="w-3/4 max-w-80 -rotate-12" />
-        <span className="flex items-center gap-2 text-fs-2xl font-black"><Sparkles className="size-8" strokeWidth={2.5} />狂點施咒！</span>
-      </ToyButton>
     </>
   );
 }

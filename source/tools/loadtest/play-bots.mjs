@@ -108,11 +108,10 @@ class Bot {
     this.nickname = saved?.nickname ?? `機器羊${String(no).padStart(3, '0')}`;
     this.token = saved?.token;
     this.skill = rand(0.55, 1);
-    this.react = Math.random() < 0.8 ? rand(150, 500) : rand(700, 1600);
     this.snap = null; this.self = null; this.online = false; this.offset = 0;
     this.mem = new Map();      // per-run plans: what to do and when
     this.runKey = '';
-    this.acc = 0; this.lastSend = 0; this.batchSeq = 0; this.holding = false;
+    this.acc = 0; this.lastSend = 0; this.batchSeq = 0;
   }
 
   async start() {
@@ -126,7 +125,7 @@ class Bot {
     c.on('Snapshot', s => { this.snap = s; this.offset = s.serverTime - Date.now(); });
     c.on('Self', s => { this.self = s; });
     c.on('Kicked', () => { this.online = false; this.token = undefined; void c.stop(); });
-    for (const e of ['Live', 'PlayersJoined', 'WolfCaught', 'AdminState']) c.on(e, () => {});
+    for (const e of ['Live', 'PlayersJoined', 'AdminState']) c.on(e, () => {});
     c.onreconnecting(() => { this.online = false; });
     c.onreconnected(() => void this.join());
     this.c = c;
@@ -155,7 +154,6 @@ class Bot {
   }
 
   invoke(method, ...a) { return track(this.c.invoke(method, ...a)); }
-  send(method, ...a) { return track(this.c.send(method, ...a)); }
 
   /** Called every 100 ms. Plays whatever is on screen. */
   tick(now) {
@@ -163,7 +161,6 @@ class Bot {
     if (!this.online || !s) return;
     const p = s.phase, g = s.game;
     if (p.kind !== 'playing' || !g) {
-      if (this.holding) { this.holding = false; this.send('WolfHold', false, Date.now()); }
       this.runKey = '';
       return;
     }
@@ -175,14 +172,10 @@ class Bot {
       const at = this.mem.get(k);
       if (at !== -1 && now >= at) { this.mem.set(k, -1); fn(); }
     };
-    const mine = this.self?.game;
 
     switch (g.game) {
       case 'count':
         if (g.sub === 'answer') once('count', rand(800, 9000), () => this.invoke('SubmitCount', Math.round(rand(35, 65))));
-        break;
-      case 'quiz':
-        if (g.sub === 'question') once('q' + g.index, rand(900, 7500), () => this.invoke('AnswerQuiz', g.index, pick(4)));
         break;
       case 'herd':
         if (g.sub === 'question' && g.question) {
@@ -197,22 +190,14 @@ class Bot {
           once('f' + g.round, ms, () => this.invoke('SubmitFlash', g.round, ms));
         }
         break;
-      case 'race': case 'shear': case 'duel': {
-        const rate = (g.game === 'race' ? 5.2 : g.game === 'duel' ? 7 : 8.5) * this.skill;
+      case 'race': case 'shear': {
+        const rate = (g.game === 'race' ? 5.2 : 8.5) * this.skill;
         this.acc += rate * 0.1 * rand(0.6, 1.4);
         if (now - this.lastSend >= 175 && this.acc >= 1) {
           const d = Math.floor(this.acc);
           this.acc -= d; this.lastSend = now;
           this.invoke('SendTaps', g.game, ++this.batchSeq, d);
         }
-        break;
-      }
-      case 'wolf': {
-        if (mine?.game === 'wolf' && (!mine.participant || !mine.alive)) break;
-        if (g.sub === 'green' && !this.holding && Math.random() < 0.25) { this.holding = true; this.send('WolfHold', true, Date.now()); }
-        else if (g.sub === 'yellow' && this.holding && Math.random() < 0.08 * this.skill) { this.holding = false; this.send('WolfHold', false, Date.now()); }
-        else if (g.sub === 'red' && this.holding) once('red' + g.round, this.react, () => { this.holding = false; this.send('WolfHold', false, Date.now()); });
-        if (g.sub !== 'red') this.mem.delete('red' + g.round);
         break;
       }
       case 'icecream':
@@ -262,7 +247,6 @@ class Bot {
         if (tries < 4) once('c' + tries, rand(2500, 8000), () => { this.mem.set('tries', tries + 1); this.invoke('SubmitCircle', circlePoints(this.skill)); });
         break;
       }
-      // lottery: the wolf picks, nothing to do
     }
   }
 }

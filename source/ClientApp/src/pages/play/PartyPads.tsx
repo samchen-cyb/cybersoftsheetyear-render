@@ -146,7 +146,7 @@ export function FlashPad({ state, self }: { state: FlashState; self: PlayerSelf 
       <PaperCard className="p-3">
         <div className="mb-2 flex items-baseline justify-between">
           <span className="text-fs-lg font-black">第 {r} / {state.total} 輪</span>
-          {mine?.avg !== undefined && <span className="num-tab">目前平均 {mine.avg} ms{mine.rank ? `・第 ${mine.rank} 名` : ''}</span>}
+          {mine?.avg !== undefined && <span className="num-tab">目前最快 {mine.avg} ms{mine.rank ? `・第 ${mine.rank} 名` : ''}</span>}
         </div>
         {chips}
       </PaperCard>

@@ -11,7 +11,6 @@ public sealed partial class GameEngine
     public readonly object Gate = new();
 
     const long CountdownMs = 3200;
-    const long WolfGraceMs = 600;
     /// <summary>race in tap mode: two thumbs manage ~12–14 taps/s, so the anti-autoclicker cap sits above that</summary>
     const double RaceTapRate = 16;
     static readonly Dictionary<int, long> CrossMs = new() { [1] = 3400, [2] = 2500, [3] = 1800 };
@@ -32,16 +31,12 @@ public sealed partial class GameEngine
     HashSet<string> _completed = new();       // stage ids already played
     List<Stage> _stages = Stage.Defaults();
     string? _current;                          // stage id the phase belongs to
-    public HashSet<string> Finalists = new();
-    List<LotteryWin> _winners = new();
-    public List<QuizQuestion> Quiz = DefaultQuiz.Create();
     GameOptions _options = new();
-    LotteryConfig _lottery = new();
     Dictionary<string, int> _prevRanks = new();
 
     // ── runtime ──
     readonly Dictionary<string, Conn> _conns = new();
-    object? _g; // CountG | QuizG | RaceG | ShearG | WolfG | LotteryG
+    object? _g;
     readonly Dictionary<string, int> _roundPoints = new();
     long _seq;
 
@@ -50,7 +45,6 @@ public sealed partial class GameEngine
     public bool SaveDirty = true;
     readonly HashSet<string> _dSelf = new();
     readonly List<PlayerTag> _joined = new();
-    readonly List<PlayerTag> _caughtBuf = new();
     readonly List<OutMsg> _kicks = new();
     long _lastLive, _lastSelfLive, _lastAdmin, _lastJoin;
 
@@ -61,7 +55,6 @@ public sealed partial class GameEngine
     {
         if (_conns.Remove(connId, out var c) && c.PlayerId != null)
         {
-            ReleaseHold(c.PlayerId);
             _dSnap = _dAdmin = true;
         }
     }
@@ -116,18 +109,6 @@ public sealed partial class GameEngine
         return CommandResult.Success;
     }
 
-    public CommandResult AnswerQuiz(string connId, int index, int c)
-    {
-        var id = PlayerOf(connId);
-        if (id == null) return CommandResult.Fail("請先進場");
-        if (_g is not QuizG g || g.Sub != "question" || g.Index != index) return CommandResult.Fail("這題已經結束了");
-        if (c is < 0 or > 3) return CommandResult.Fail("選項不正確");
-        if (!g.Answers.TryAdd(id, (c, Now - g.QStart))) return CommandResult.Fail("已經作答過了");
-        g.Dist[c]++;
-        _dSelf.Add(id); _dLive = true;
-        return CommandResult.Success;
-    }
-
     public CommandResult SendTaps(string connId, string game, long batchSeq, int delta)
     {
         var id = PlayerOf(connId);
@@ -156,7 +137,6 @@ public sealed partial class GameEngine
         g.Counts[id] = next;
         if (g is RaceG rg && next >= rg.Goal && !rg.Order.Contains(id)) rg.Order.Add(id);
         if (g is ShearG sg) sg.Total += next - cur;
-        if (g is DuelG dg) DuelTaps(dg, id, next - cur);
         _dLive = _dSelfLive = true;
     }
 
@@ -166,40 +146,6 @@ public sealed partial class GameEngine
         List<string>? due = null;
         foreach (var (id, raw) in g.Raw) if (raw > g.Counts.GetValueOrDefault(id)) (due ??= new()).Add(id);
         if (due != null) foreach (var id in due) Credit(g, id, now);
-    }
-
-    public void WolfHold(string connId, bool holding)
-    {
-        var id = PlayerOf(connId);
-        if (id == null || _g is not WolfG g || Phase.Kind != "playing" || !g.Alive.Contains(id)) return;
-        var now = Now;
-        if (holding)
-        {
-            if (g.Since.ContainsKey(id)) return;
-            if (g.Sub == "red" && now - g.LightStart > WolfGraceMs) { WolfCatch(g, id, "moved-on-red"); return; }
-            g.Since[id] = g.Sub == "red" ? g.LightEndsAt : now;
-        }
-        else
-        {
-            Accrue(g, id, now);
-            g.Since.Remove(id);
-        }
-    }
-
-    void ReleaseHold(string id)
-    {
-        if (_g is WolfG g && g.Since.ContainsKey(id)) { Accrue(g, id, Now); g.Since.Remove(id); }
-    }
-
-    void Accrue(WolfG g, string id, long now)
-    {
-        if (!g.Since.TryGetValue(id, out var since) || g.Sub == "red") return;
-        var dt = Math.Max(0, now - since) / 1000.0;
-        if (dt <= 0) return;
-        g.Pos[id] = g.Pos.GetValueOrDefault(id) + dt;
-        g.Moved.Add(id);
-        g.Since[id] = now;
-        _dSelfLive = _dLive = true;
     }
 
     // ═══════════════════════ admin API ═══════════════════════

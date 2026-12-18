@@ -18,28 +18,14 @@ public sealed partial class GameEngine
                     if (c.Sub == "flock" && now >= c.EndsAt) CountToAnswer();
                     else if (c.Sub == "answer" && (now >= c.EndsAt || (c.Guesses.Count > 0 && c.Guesses.Count >= online))) CountReveal();
                     break;
-                case QuizG q:
-                    if (q.Sub == "question" && (now >= q.EndsAt || (q.Answers.Count > 0 && q.Answers.Count >= online))) QuizReveal();
-                    break;
                 case RaceG r:
                     if (now >= r.EndsAt || (r.Order.Count > 0 && r.Order.Count >= Math.Min(10, Math.Max(1, online)))) EndGame();
                     break;
                 case ShearG s:
                     if (now >= s.EndsAt) EndGame();
                     break;
-                case WolfG w:
-                    WolfTick(w, now);
-                    break;
                 default:
                     TickFun(now, online);
-                    break;
-                case LotteryG l:
-                    if (l.Sub == "drawing" && now >= l.RevealAt)
-                    {
-                        foreach (var id in l.Winners) if (Players.TryGetValue(id, out var p)) _winners.Add(new LotteryWin(p.Tag, _lottery.Prize, now));
-                        l.Sub = "winner";
-                        _dSnap = _dSelfAll = _dAdmin = SaveDirty = true;
-                    }
                     break;
             }
         }
@@ -70,7 +56,6 @@ public sealed partial class GameEngine
             outbox.Add(new OutMsg("host", "PlayersJoined", _joined.ToList()));
             _joined.Clear(); _lastJoin = now;
         }
-        if (_caughtBuf.Count > 0) { outbox.Add(new OutMsg("host", "WolfCaught", _caughtBuf.ToList())); _caughtBuf.Clear(); }
 
         var selfIds = new HashSet<string>(_dSelf);
         var online = OnlineIds();
@@ -133,9 +118,6 @@ public sealed partial class GameEngine
 
     List<RankRow> ShearTop(ShearG s) => Rows(s.Counts.OrderByDescending(kv => kv.Value).Select(kv => kv.Key), id => s.Counts.GetValueOrDefault(id));
 
-    object WolfFront(WolfG w) => w.Alive.OrderByDescending(id => w.Pos.GetValueOrDefault(id)).Take(40)
-        .Where(Players.ContainsKey).Select(id => new { player = Players[id].Tag, position = Math.Round(w.Pos.GetValueOrDefault(id), 2) }).ToList();
-
     object? GameState(string view)
     {
         var host = view == "host";
@@ -149,40 +131,11 @@ public sealed partial class GameEngine
                     actual = c.Sub == "reveal" ? c.Actual : (int?)null,
                     top10 = c.Sub == "reveal" ? c.Top10 : null,
                 };
-            case QuizG q:
-            {
-                var question = q.Index >= 0 && q.Index < q.Bank.Count ? q.Bank[q.Index] : null;
-                return new
-                {
-                    game = "quiz", sub = q.Sub, index = q.Index, total = q.Bank.Count, endsAt = q.EndsAt, timeLimit = 10_000,
-                    question = question == null ? null : new { text = question.Text, options = question.Options },
-                    answered = q.Answers.Count,
-                    reveal = q.Sub == "reveal" && question != null
-                        ? new { correct = question.Answer, distribution = q.Dist.ToArray(), top10 = Rows(q.Totals.OrderByDescending(kv => kv.Value).Select(kv => kv.Key), id => q.Totals[id]) }
-                        : null,
-                };
-            }
             case RaceG r:
                 return new { game = "race", sub = "running", endsAt = r.EndsAt, goal = r.Goal, mode = r.Mode, lanes = RaceLanes(r),
                     finishers = r.Order.Count, participants = r.Counts.Count(kv => kv.Value > 0) };
             case ShearG s:
                 return new { game = "shear", sub = "running", endsAt = s.EndsAt, totalSnips = s.Total, woolPerSheep = s.WoolPerSheep, top10 = ShearTop(s) };
-            case WolfG w:
-                return new { game = "wolf", sub = w.Sub, lightEndsAt = w.LightEndsAt, round = w.Round, alive = w.Alive.Count,
-                    participants = w.Participants.Count, finalistsTarget = w.Target, caught = TagsOf(w.CaughtRecent),
-                    front = host ? WolfFront(w) : new List<object>() };
-            case LotteryG l:
-            {
-                var pool = Pool();
-                return new
-                {
-                    game = "lottery", sub = l.Sub, prize = _lottery.Prize, draw = _lottery.Draw, pool = _lottery.Pool,
-                    excludeWinners = _lottery.ExcludeWinners, poolSize = pool.Count,
-                    penPlayers = host ? TagsOf(l.Sub == "pen" ? pool : pool.Union(l.Winners)) : null,
-                    winners = host || l.Sub == "winner" ? TagsOf(l.Winners) : null,
-                    revealAt = l.RevealAt,
-                };
-            }
         }
         return GameStateFun(view);
     }
@@ -194,10 +147,8 @@ public sealed partial class GameEngine
         return _g switch
         {
             CountG c => new { game = "count", answered = c.Guesses.Count, online },
-            QuizG q => new { game = "quiz", answered = q.Answers.Count, online },
             RaceG r => new { game = "race", lanes = RaceLanes(r), finishers = r.Order.Count, participants = r.Counts.Count(kv => kv.Value > 0) },
             ShearG s => new { game = "shear", totalSnips = s.Total, top10 = ShearTop(s) },
-            WolfG w => new { game = "wolf", alive = w.Alive.Count, front = WolfFront(w) },
             _ => LiveFun(),
         };
     }
@@ -207,12 +158,10 @@ public sealed partial class GameEngine
     {
         public readonly Dictionary<string, int> Ranks;
         public readonly Dictionary<string, int>? RaceIdx;
-        public readonly HashSet<string>? Pool;
         public SelfCtx(GameEngine e)
         {
             Ranks = e.Ranks();
             if (e._g is RaceG r) { RaceIdx = new(); var o = RaceOrder(r); for (var i = 0; i < o.Count; i++) RaceIdx[o[i]] = i + 1; }
-            if (e._g is LotteryG) Pool = e.Pool().ToHashSet();
         }
     }
 
@@ -233,16 +182,6 @@ public sealed partial class GameEngine
                         roundRank = has && m.Rank > 0 ? m.Rank : (int?)null, points = has ? m.Pts : (int?)null };
                     break;
                 }
-                case QuizG q:
-                {
-                    var hasA = q.Answers.TryGetValue(id, out var a);
-                    var question = q.Index >= 0 && q.Index < q.Bank.Count ? q.Bank[q.Index] : null;
-                    game = new { game = "quiz", index = q.Index, choice = hasA ? a.C : (int?)null,
-                        correct = q.Sub == "reveal" && hasA ? a.C == question?.Answer : (bool?)null,
-                        points = q.Sub == "reveal" ? q.LastPts.GetValueOrDefault(id) : (int?)null,
-                        quizTotal = q.Totals.GetValueOrDefault(id) };
-                    break;
-                }
                 case RaceG r:
                 {
                     var has = r.Mine.TryGetValue(id, out var m);
@@ -256,28 +195,13 @@ public sealed partial class GameEngine
                     game = new { game = "shear", snips = s.Counts.GetValueOrDefault(id), rank = has && m.Rank > 0 ? m.Rank : (int?)null, points = has ? m.Pts : (int?)null };
                     break;
                 }
-                case WolfG w:
-                {
-                    var has = w.Mine.TryGetValue(id, out var m);
-                    game = new { game = "wolf", participant = w.Participants.Contains(id), alive = w.Alive.Contains(id),
-                        position = Math.Round(w.Pos.GetValueOrDefault(id), 1), caughtReason = w.Reasons.GetValueOrDefault(id),
-                        points = has ? m.Pts : (int?)null };
-                    break;
-                }
                 default:
-                    game = SelfFun(id, p);
+                    game = SelfFun(id);
                     break;
-                case LotteryG l:
-                {
-                    var won = l.Sub == "winner" && l.Winners.Contains(id);
-                    game = new { game = "lottery", inPool = (ctx.Pool?.Contains(id) ?? false) || l.Winners.Contains(id),
-                        won = won ? new { prize = _lottery.Prize } : null };
-                    break;
-                }
             }
         }
         return new { player = p.Tag, totalScore = p.TotalScore, rank = ctx.Ranks.GetValueOrDefault(id), totalPlayers = Players.Count,
-            finalist = Finalists.Contains(id), game };
+            game };
     }
 
     public object AdminState()
@@ -287,20 +211,17 @@ public sealed partial class GameEngine
         return new
         {
             players = Players.Values.OrderBy(r => ranks[r.Tag.Id]).ThenBy(r => r.JoinedAt)
-                .Select(r => new { player = r.Tag, totalScore = r.TotalScore, rank = ranks[r.Tag.Id], online = online.Contains(r.Tag.Id), finalist = Finalists.Contains(r.Tag.Id) }).ToList(),
-            quiz = Quiz,
+                .Select(r => new { player = r.Tag, totalScore = r.TotalScore, rank = ranks[r.Tag.Id], online = online.Contains(r.Tag.Id) }).ToList(),
             herd = Herd,
-            winners = Enumerable.Reverse(_winners).ToList(),
-            lottery = _lottery,
         };
     }
 
     // ═══════════════════════ persistence ═══════════════════════
     public SavedState Save() => new()
     {
-        Players = Players.Values.ToList(), Quiz = Quiz, Herd = Herd, Winners = _winners, Finalists = Finalists.ToList(), Completed = _completed.ToList(),
+        Players = Players.Values.ToList(), Herd = Herd, Completed = _completed.ToList(),
         Stages = _stages, Current = _current,
-        RoomCode = RoomCode, Options = _options, Lottery = _lottery, TagSeq = _tagSeq, PrevRanks = _prevRanks,
+        RoomCode = RoomCode, Options = _options, TagSeq = _tagSeq, PrevRanks = _prevRanks,
         Phase = Phase.Kind is "playing" or "countdown" ? Phase.Rules(Phase.Game!) : Phase,
     };
 
@@ -308,14 +229,14 @@ public sealed partial class GameEngine
     {
         Players.Clear(); _byToken.Clear(); _byEmp.Clear();
         foreach (var r in s.Players) { Players[r.Tag.Id] = r; _byToken[r.Token] = r.Tag.Id; _byEmp[r.Tag.EmpNo] = r.Tag.Id; }
-        if (s.Quiz.Count > 0) Quiz = s.Quiz;
         if (s.Herd is { Count: > 0 }) Herd = s.Herd;
-        _winners = s.Winners; Finalists = s.Finalists.ToHashSet(); _completed = s.Completed.ToHashSet();
         // older saves had no lineup: the default lineup's ids equal the game ids they stored
-        _stages = s.Stages is { Count: > 0 } ? s.Stages : Stage.Defaults();
+        _stages = s.Stages?.Where(x => Games.IsValid(x.Game)).ToList() ?? [];
+        if (_stages.Count == 0) _stages = Stage.Defaults();
+        _completed = s.Completed.Intersect(_stages.Select(x => x.Id)).ToHashSet();
         _current = s.Current != null && _stages.Any(x => x.Id == s.Current) ? s.Current : null;
         if (!string.IsNullOrEmpty(s.RoomCode)) RoomCode = s.RoomCode;
-        _options = s.Options; _lottery = s.Lottery; _tagSeq = s.TagSeq; _prevRanks = s.PrevRanks; Phase = s.Phase; _g = null;
+        _options = s.Options; _tagSeq = s.TagSeq; _prevRanks = s.PrevRanks; Phase = s.Phase.Game != null && !Games.IsValid(s.Phase.Game) ? Phase.Lobby() : s.Phase; _g = null;
         _dSnap = _dAdmin = _dSelfAll = true;
     }
 }

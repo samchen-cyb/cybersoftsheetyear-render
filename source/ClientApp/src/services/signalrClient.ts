@@ -1,12 +1,12 @@
 import * as signalR from '@microsoft/signalr';
 import {
   HubMethods,
-  type AdminCommand, type AdminLoginResult, type Choice, type CommandResult, type ConnectionStatus, type IGameClient, type TapGame,
+  type AdminCommand, type AdminLoginResult, type CommandResult, type ConnectionStatus, type IGameClient, type TapGame,
   type RegisterResult, type ResumeResult, type Role, type ServerEvents, type Snapshot, type Unsubscribe,
 } from './IGameClient';
 import { TapBatcher } from './tapBatcher';
 
-const EVENTS: (keyof ServerEvents)[] = ['Snapshot', 'Live', 'Self', 'PlayersJoined', 'WolfCaught', 'AdminState', 'Kicked'];
+const EVENTS: (keyof ServerEvents)[] = ['Snapshot', 'Live', 'Self', 'PlayersJoined', 'AdminState', 'Kicked'];
 
 /** Production client: talks to the .NET hub at /gamehub and reconnects forever. */
 export class SignalRGameClient implements IGameClient {
@@ -16,7 +16,6 @@ export class SignalRGameClient implements IGameClient {
   private handlers = new Map<keyof ServerEvents, Set<(p: never) => void>>();
   private statusHandlers = new Set<(s: ConnectionStatus) => void>();
   private batcher = new TapBatcher((game, seq, delta) => this.invoke<void>(HubMethods.SendTaps, game, seq, delta));
-  private lastHold: boolean | null = null;
   private wanted = false;
 
   constructor(private url = '/gamehub') {}
@@ -33,12 +32,12 @@ export class SignalRGameClient implements IGameClient {
     conn.keepAliveIntervalInMilliseconds = 10_000;
     for (const e of EVENTS) {
       conn.on(e, (payload: unknown) => {
-        if (e === 'Snapshot') { this.clockOffset = (payload as Snapshot).serverTime - Date.now(); this.lastHold = null; }
+        if (e === 'Snapshot') { this.clockOffset = (payload as Snapshot).serverTime - Date.now(); }
         this.handlers.get(e)?.forEach(h => (h as (p: unknown) => void)(payload));
       });
     }
     conn.onreconnecting(() => this.setStatus('reconnecting'));
-    conn.onreconnected(() => { this.lastHold = null; this.setStatus('online'); });
+    conn.onreconnected(() => { this.setStatus('online'); });
     conn.onclose(() => { this.setStatus('offline'); if (this.wanted) setTimeout(() => void this.start(), 2000); });
     this.conn = conn;
     document.addEventListener('visibilitychange', this.onVisible);
@@ -103,12 +102,10 @@ export class SignalRGameClient implements IGameClient {
   async resume(token: string) {
     const r = await this.invoke<ResumeResult>(HubMethods.Resume, token);
     if (r.ok) this.clockOffset = r.snapshot.serverTime - Date.now();
-    this.lastHold = null;
     return r;
   }
 
   submitCount(value: number) { return this.safe(HubMethods.SubmitCount, value); }
-  answerQuiz(index: number, choice: Choice) { return this.safe(HubMethods.AnswerQuiz, index, choice); }
 
   tap(game: TapGame, n = 1) { this.batcher.add(game, n); }
   answerHerd(index: number, choice: number) { return this.safe(HubMethods.AnswerHerd, index, choice); }
@@ -116,11 +113,6 @@ export class SignalRGameClient implements IGameClient {
   submitIcecream(piece: number, from: number, beads: number[], flavor: number, status: 0 | 1 | 2) { return this.safe(HubMethods.SubmitIcecream, piece, from, beads, flavor, status); }
   submitCircle(points: number[]) { return this.safe(HubMethods.SubmitCircle, points); }
 
-  setWolfHold(holding: boolean) {
-    if (this.lastHold === holding) return;
-    this.lastHold = holding;
-    this.invoke(HubMethods.WolfHold, holding, Date.now()).catch(() => { this.lastHold = null; });
-  }
 
   adminLogin(pin: string) { return this.invoke<AdminLoginResult>(HubMethods.AdminLogin, pin); }
   command(cmd: AdminCommand) { return this.safe(HubMethods.AdminCommand, cmd); }

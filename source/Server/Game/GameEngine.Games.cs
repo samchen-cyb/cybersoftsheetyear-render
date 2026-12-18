@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace YearEndRanch.Game;
@@ -12,14 +11,6 @@ public sealed partial class GameEngine
         public Dictionary<string, (int V, long At)> Guesses = new(); public List<RankRow> Top10 = new();
         public Dictionary<string, (int Rank, int Pts)> Mine = new();
     }
-    sealed class QuizG
-    {
-        /// <summary>the questions this run asks: the bank, or one demo question in a practice run</summary>
-        public List<QuizQuestion> Bank = new();
-        public string Sub = "question"; public int Index = -1; public long QStart; public long? EndsAt;
-        public Dictionary<string, (int C, long Ms)> Answers = new(); public Dictionary<string, int> Totals = new();
-        public Dictionary<string, int> LastPts = new(); public int[] Dist = new int[4];
-    }
     abstract class TapG
     {
         public abstract string Game { get; }
@@ -31,20 +22,11 @@ public sealed partial class GameEngine
     }
     sealed class RaceG : TapG { public override string Game => "race"; public string Mode = "tap"; public int Goal; public List<string> Order = new(); }
     sealed class ShearG : TapG { public override string Game => "shear"; public int Total; public int WoolPerSheep; }
-    sealed class WolfG
-    {
-        public string Sub = "green"; public long LightStart, LightEndsAt; public int Round = 1; public int Target;
-        public HashSet<string> Participants = new(), Alive = new(), Moved = new();
-        public Dictionary<string, double> Pos = new(); public Dictionary<string, long> Since = new();
-        public Dictionary<string, string> Reasons = new(); public List<string> CycleCaught = new(), CaughtRecent = new();
-        public bool RedChecked; public int MaxRounds = 12; public Dictionary<string, (int Rank, int Pts)> Mine = new();
-    }
-    sealed class LotteryG { public string Sub = "pen"; public long? RevealAt; public List<string> Winners = new(); }
 
     static string? GameOf(object? g) => g switch
     {
-        CountG => "count", QuizG => "quiz", RaceG => "race", ShearG => "shear", WolfG => "wolf", LotteryG => "lottery",
-        IceG => "icecream", CircleG => "circle", DuelG => "duel", HerdG => "herd", FlashG => "flash", _ => null
+        CountG => "count", RaceG => "race", ShearG => "shear",
+        IceG => "icecream", CircleG => "circle", HerdG => "herd", FlashG => "flash", _ => null
     };
 
     // ═══════════════════════ commands ═══════════════════════
@@ -63,7 +45,6 @@ public sealed partial class GameEngine
                 if (cmd.TryGetProperty("options", out var o) && o.ValueKind == JsonValueKind.Object)
                 {
                     var rm = Str(o, "raceMode"); if (rm is "tap" or "shake") _options.RaceMode = rm;
-                    if (o.TryGetProperty("wolfFinalists", out var wf) && wf.TryGetInt32(out var n)) _options.WolfFinalists = Math.Clamp(n, 1, 100);
                 }
                 return EnterStage(st);
             }
@@ -112,11 +93,9 @@ public sealed partial class GameEngine
                 return SetPhase(Phase.Rules(cur));
             case "startTrial":
                 if (Phase.Kind != "rules") return CommandResult.Fail("請先顯示規則");
-                if (Phase.Game == "lottery") return CommandResult.Fail("抽獎沒有試玩");
                 return SetPhase(new Phase { Kind = "countdown", Game = Phase.Game, EndsAt = Now + CountdownMs, Trial = true });
             case "startCountdown":
                 if (Phase.Kind != "rules") return CommandResult.Fail("請先顯示規則");
-                if (Phase.Game == "lottery") { StartGame("lottery"); return CommandResult.Success; }
                 return SetPhase(new Phase { Kind = "countdown", Game = Phase.Game, EndsAt = Now + CountdownMs });
             case "advance": return Advance();
             case "showRoundResult":
@@ -141,60 +120,14 @@ public sealed partial class GameEngine
                     RevertRound(); _g = null; return SetPhase(Phase.Rules(cur));
                 }
                 foreach (var r in Players.Values) r.TotalScore = 0;
-                _completed.Clear(); Finalists.Clear(); _winners.Clear(); _prevRanks.Clear(); _roundPoints.Clear(); _g = null; _current = null;
+                _completed.Clear(); _prevRanks.Clear(); _roundPoints.Clear(); _g = null; _current = null;
                 _dSelfAll = SaveDirty = true;
                 return SetPhase(Phase.Lobby());
-            case "quizUpsert":
-            {
-                if (_g is QuizG) return CommandResult.Fail("快問快答進行中，結束後再編輯");
-                if (!cmd.TryGetProperty("question", out var q)) return CommandResult.Fail("缺少題目");
-                var text = (Str(q, "text") ?? "").Trim();
-                var opts = q.TryGetProperty("options", out var oa) && oa.ValueKind == JsonValueKind.Array
-                    ? oa.EnumerateArray().Select(x => (x.GetString() ?? "").Trim()).ToArray() : [];
-                if (text.Length == 0 || opts.Length != 4 || opts.Any(o => o.Length == 0)) return CommandResult.Fail("題目和四個選項都要填");
-                var ans = q.TryGetProperty("answer", out var a) && a.TryGetInt32(out var ai) ? ai : -1;
-                if (ans is < 0 or > 3) return CommandResult.Fail("請選擇正解");
-                var id = Str(q, "id");
-                if (string.IsNullOrWhiteSpace(id)) id = Rid(8);
-                var clean = new QuizQuestion { Id = id, Text = text[..Math.Min(text.Length, 120)], Options = opts.Select(o => o[..Math.Min(o.Length, 40)]).ToArray(), Answer = ans };
-                var i = Quiz.FindIndex(x => x.Id == id);
-                if (i >= 0) Quiz[i] = clean; else Quiz.Add(clean);
-                _dAdmin = SaveDirty = true; return CommandResult.Success;
-            }
-            case "quizDelete":
-                if (_g is QuizG) return CommandResult.Fail("快問快答進行中，結束後再編輯");
-                if (Quiz.Count <= 1) return CommandResult.Fail("至少要保留一題");
-                Quiz.RemoveAll(q => q.Id == Str(cmd, "id")); _dAdmin = SaveDirty = true; return CommandResult.Success;
-            case "quizReorder":
-            {
-                if (_g is QuizG) return CommandResult.Fail("快問快答進行中，結束後再編輯");
-                var ids = cmd.TryGetProperty("ids", out var arr) && arr.ValueKind == JsonValueKind.Array ? arr.EnumerateArray().Select(x => x.GetString() ?? "").ToList() : [];
-                var map = Quiz.ToDictionary(q => q.Id);
-                var next = ids.Where(map.ContainsKey).Select(id => map[id]).ToList();
-                if (next.Count != Quiz.Count) return CommandResult.Fail("題目清單不一致，請重新整理");
-                Quiz = next; _dAdmin = SaveDirty = true; return CommandResult.Success;
-            }
-            case "quizRestoreDefaults":
-                if (_g is QuizG) return CommandResult.Fail("快問快答進行中，結束後再編輯");
-                Quiz = DefaultQuiz.Create(); _dAdmin = SaveDirty = true; return CommandResult.Success;
-            case "lotteryConfig":
-            {
-                var prize = (Str(cmd, "prize") ?? "").Trim();
-                _lottery = new LotteryConfig
-                {
-                    Prize = prize.Length == 0 ? "幸運獎" : prize[..Math.Min(prize.Length, 30)],
-                    Draw = Math.Clamp(cmd.TryGetProperty("draw", out var d) && d.TryGetInt32(out var di) ? di : 1, 1, 20),
-                    Pool = Str(cmd, "pool") == "finalists" ? "finalists" : "all",
-                    ExcludeWinners = !cmd.TryGetProperty("excludeWinners", out var ex) || ex.ValueKind != JsonValueKind.False,
-                };
-                _dAdmin = _dSnap = SaveDirty = true; return CommandResult.Success;
-            }
-            case "lotteryDraw": return LotteryDraw();
             case "playerRemove":
             {
                 var id = Str(cmd, "id");
                 if (id == null || !Players.Remove(id, out var r)) return CommandResult.Fail("找不到玩家");
-                _byToken.Remove(r.Token); _byEmp.Remove(r.Tag.EmpNo); Finalists.Remove(id);
+                _byToken.Remove(r.Token); _byEmp.Remove(r.Tag.EmpNo);
                 foreach (var c in _conns.Values) if (c.PlayerId == id) c.PlayerId = null;
                 _kicks.Add(new OutMsg("p:" + id, "Kicked", new { reason = "unbound" }));
                 _dSnap = _dAdmin = SaveDirty = true; return CommandResult.Success;
@@ -215,7 +148,6 @@ public sealed partial class GameEngine
                 if (next == null) return CommandResult.Fail("全部關卡都玩過了");
                 return EnterStage(next);
             case "rules":
-                if (Phase.Game == "lottery") { StartGame("lottery"); return CommandResult.Success; }
                 return SetPhase(new Phase { Kind = "countdown", Game = Phase.Game, EndsAt = Now + CountdownMs });
             case "countdown": return CommandResult.Fail("倒數中");
             case "playing":
@@ -224,14 +156,9 @@ public sealed partial class GameEngine
                     case CountG c:
                         if (c.Sub == "flock") CountToAnswer(); else if (c.Sub == "answer") CountReveal(); else EndGame();
                         return CommandResult.Success;
-                    case QuizG q:
-                        if (q.Sub == "question") QuizReveal(); else if (q.Index + 1 < q.Bank.Count) QuizNext(); else EndGame();
-                        return CommandResult.Success;
                     case HerdG h:
                         if (h.Sub == "question") HerdReveal(); else if (h.Index + 1 < h.Questions.Count) HerdNext(); else EndGame();
                         return CommandResult.Success;
-                    case LotteryG l:
-                        return l.Sub == "drawing" ? CommandResult.Fail("抽獎中") : LotteryDraw();
                     case null: return CommandResult.Fail("狀態錯誤");
                     default: EndGame(); return CommandResult.Success;
                 }
@@ -311,12 +238,6 @@ public sealed partial class GameEngine
                     Jumps = jumps.Select(j => (object)new { t = j.T, speed = j.Speed, lane = j.Lane }).ToList() };
                 break;
             }
-            case "quiz":
-                _g = new QuizG { Bank = trial ? DefaultQuiz.Demo() : Quiz.ToList() };
-                Phase = new Phase { Kind = "playing", Game = game, Trial = trial ? true : null };
-                QuizNext();
-                _dAdmin = SaveDirty = true;
-                return;
             case "race":
             {
                 var shake = _options.RaceMode == "shake";
@@ -326,15 +247,8 @@ public sealed partial class GameEngine
             case "shear":
                 _g = new ShearG { StartAt = now, EndsAt = now + 20_000, Rate = 15, WoolPerSheep = Math.Max(60, online.Count * 16) };
                 break;
-            case "wolf":
-                _g = new WolfG { Sub = "green", LightStart = now, LightEndsAt = now + 4500, Round = 1, Target = _options.WolfFinalists, MaxRounds = trial ? 2 : 12,
-                    Participants = new HashSet<string>(online), Alive = new HashSet<string>(online) };
-                break;
-            case "lottery":
-                _g = new LotteryG();
-                break;
             default:
-                if (!StartFun(game, now, online, trial)) return;
+                if (!StartFun(game, now, trial)) return;
                 break;
         }
         SetPhase(new Phase { Kind = "playing", Game = game, Trial = trial ? true : null });
@@ -363,10 +277,6 @@ public sealed partial class GameEngine
                 if (c.Sub != "reveal") CountReveal();
                 top10 = c.Top10;
                 break;
-            case QuizG q:
-                if (q.Sub == "question") QuizReveal();
-                top10 = Rows(q.Totals.OrderByDescending(kv => kv.Value).Select(kv => kv.Key), id => q.Totals.GetValueOrDefault(id));
-                break;
             case RaceG r:
             {
                 var ids = RaceOrder(r);
@@ -382,16 +292,6 @@ public sealed partial class GameEngine
                 top10 = Rows(ids, id => s.Counts.GetValueOrDefault(id));
                 break;
             }
-            case WolfG w:
-            {
-                WolfFinish(w);
-                var ids = w.Alive.OrderByDescending(id => w.Pos.GetValueOrDefault(id)).ToList();
-                top10 = Rows(ids, id => Math.Round(w.Pos.GetValueOrDefault(id), 1), _ => "決賽者");
-                break;
-            }
-            case LotteryG:
-                if (_current != null) _completed.Add(_current); _g = null; ShowLeaderboard();
-                return;
             default:
                 top10 = EndFun() ?? top10;
                 break;
@@ -450,122 +350,6 @@ public sealed partial class GameEngine
         c.Top10 = Rows(ids, id => c.Guesses[id].V, id => $"差 {Math.Abs(c.Guesses[id].V - c.Actual)}");
         c.Sub = "reveal"; c.EndsAt = null;
         _dSnap = _dSelfAll = true;
-    }
-
-    // ── quiz
-    void QuizNext()
-    {
-        var q = (QuizG)_g!;
-        q.Index++;
-        q.Sub = "question"; q.Answers.Clear(); q.LastPts.Clear(); q.Dist = new int[4];
-        q.QStart = Now; q.EndsAt = q.QStart + 10_000;
-        _dSnap = _dSelfAll = _dLive = true;
-    }
-
-    void QuizReveal()
-    {
-        var q = (QuizG)_g!;
-        var question = q.Bank[q.Index];
-        foreach (var (id, a) in q.Answers)
-        {
-            if (a.C != question.Answer) { q.LastPts[id] = 0; continue; }
-            var pts = 50 + (int)Math.Round(50 * Math.Max(0, 1 - a.Ms / 10_000.0));
-            q.LastPts[id] = pts;
-            q.Totals[id] = q.Totals.GetValueOrDefault(id) + pts;
-            AddPoints(id, pts);
-        }
-        q.Sub = "reveal"; q.EndsAt = null;
-        _dSnap = _dSelfAll = true;
-    }
-
-    // ── wolf
-    void WolfCatch(WolfG w, string id, string reason)
-    {
-        if (!w.Alive.Remove(id)) return;
-        w.Since.Remove(id);
-        w.Reasons[id] = reason;
-        w.CycleCaught.Add(id);
-        w.CaughtRecent.Insert(0, id); if (w.CaughtRecent.Count > 14) w.CaughtRecent.RemoveAt(14);
-        if (Players.TryGetValue(id, out var r)) _caughtBuf.Add(r.Tag);
-        _dSelf.Add(id); _dLive = true;
-    }
-
-    void WolfTick(WolfG w, long now)
-    {
-        if (w.Sub == "red" && !w.RedChecked && now - w.LightStart >= WolfGraceMs)
-        {
-            w.RedChecked = true;
-            foreach (var id in w.Since.Keys.ToList()) WolfCatch(w, id, "moved-on-red");
-        }
-        if (now < w.LightEndsAt) return;
-        if (w.Sub == "green")
-        {
-            w.Sub = "yellow"; w.LightStart = now; w.LightEndsAt = now + 1300;
-        }
-        else if (w.Sub == "yellow")
-        {
-            foreach (var id in w.Since.Keys.ToList()) Accrue(w, id, now);
-            foreach (var id in w.Alive.ToList()) if (!w.Moved.Contains(id)) WolfCatch(w, id, "idle");
-            w.Sub = "red"; w.LightStart = now; w.LightEndsAt = now + 2600; w.RedChecked = false;
-        }
-        else
-        {
-            if (w.Alive.Count == 0)
-            {
-                foreach (var id in w.CycleCaught) { w.Alive.Add(id); w.Reasons.Remove(id); _dSelf.Add(id); }
-                w.CaughtRecent.Clear();
-            }
-            if (w.Alive.Count <= w.Target || w.Round >= w.MaxRounds) { EndGame(); return; }
-            w.Round++;
-            w.Sub = "green"; w.LightStart = now;
-            w.LightEndsAt = now + (long)Math.Max(2000, 5000 - w.Round * 250 + Random.Shared.NextDouble() * 1200);
-            w.Moved.Clear(); w.CycleCaught.Clear();
-            foreach (var id in w.Since.Keys.ToList()) w.Since[id] = now;
-        }
-        _dSnap = _dSelfAll = _dLive = true;
-    }
-
-    void WolfFinish(WolfG w)
-    {
-        var now = Now;
-        foreach (var id in w.Since.Keys.ToList()) Accrue(w, id, now);
-        w.Since.Clear();
-        var surv = w.Alive.OrderByDescending(id => w.Pos.GetValueOrDefault(id)).ToList();
-        foreach (var id in surv.Skip(w.Target)) { w.Alive.Remove(id); w.Reasons[id] = "cut"; }
-        var final = surv.Take(w.Target).ToList();
-        if (!Trial) Finalists = final.ToHashSet(); // a practice run picks no finalists
-        Award(final, w.Participants, w.Mine);
-        SaveDirty = true;
-    }
-
-    // ── lottery
-    List<string> Pool()
-    {
-        IEnumerable<string> ids = _lottery.Pool == "finalists" ? Finalists.Where(Players.ContainsKey) : Players.Keys;
-        if (_lottery.ExcludeWinners)
-        {
-            var won = _winners.Select(w => w.Player.Id).ToHashSet();
-            ids = ids.Where(id => !won.Contains(id));
-        }
-        return ids.ToList();
-    }
-
-    CommandResult LotteryDraw()
-    {
-        if (_g is not LotteryG l || Phase.Kind != "playing") return CommandResult.Fail("請先開始羊圈抽獎");
-        if (l.Sub == "drawing") return CommandResult.Fail("抽獎中");
-        var pool = Pool();
-        if (pool.Count == 0) return CommandResult.Fail(_lottery.Pool == "finalists" ? "沒有可抽的決賽者（先玩狼來了，或改成全體玩家）" : "抽獎池是空的");
-        var winners = new List<string>();
-        for (var i = 0; i < _lottery.Draw && pool.Count > 0; i++)
-        {
-            var k = RandomNumberGenerator.GetInt32(pool.Count);
-            winners.Add(pool[k]);
-            pool.RemoveAt(k);
-        }
-        l.Winners = winners; l.Sub = "drawing"; l.RevealAt = Now + 6500;
-        _dSnap = _dSelfAll = true;
-        return CommandResult.Success;
     }
 
     static List<string> RaceOrder(RaceG r) =>

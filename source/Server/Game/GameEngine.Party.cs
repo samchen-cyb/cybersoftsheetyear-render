@@ -7,9 +7,9 @@ public sealed partial class GameEngine
 {
     const int HerdPts = 20;            // per question, for picking the majority
     const long HerdMs = 10_000;
-    const int FlashRounds = 5, FlashTrialRounds = 2;
+    const int FlashRounds = 3, FlashTrialRounds = 2;
     const long FlashGoMs = 2500, FlashBetweenMs = 3000;
-    const int FlashMinMs = 100, FlashMaxMs = 2500, FlashMissMs = 1000, FlashBestOf = 3;
+    const int FlashMinMs = 100, FlashMaxMs = 2500, FlashMissMs = 1000;
 
     public List<HerdQuestion> Herd = DefaultHerd.Create();
 
@@ -114,7 +114,7 @@ public sealed partial class GameEngine
                 return HerdTop(h);
             case FlashG f:
             {
-                if (f.Sub != "between") FlashBetween(f, Now);
+                if (f.Sub == "go") FlashBetween(f, Now);
                 var ids = FlashOrder(f);
                 Award(ids, ids, f.Mine);
                 return FlashTop(f);
@@ -205,18 +205,21 @@ public sealed partial class GameEngine
         _dSnap = _dSelfAll = _dLive = true;
     }
 
-    /// <summary>Average of the best 3 of 5 rounds; a false start or a missed round counts as 1000 ms.</summary>
-    static double FlashScore(int[] t) =>
-        t.Select(v => v > 0 ? v : FlashMissMs).OrderBy(v => v).Take(FlashBestOf).Average();
+    /// <summary>Count a tap immediately, but only charge a missed round once it closes.</summary>
+    static int FlashScore(FlashG f, int[] t)
+    {
+        var rounds = f.Sub == "between" || t[f.Round - 1] != 0 ? f.Round : f.Round - 1;
+        return t.Take(rounds).Min(v => v > 0 ? v : FlashMissMs);
+    }
 
     static int FlashBest(int[] t) => t.Where(v => v > 0).DefaultIfEmpty(0).Min();
 
     List<string> FlashOrder(FlashG f) =>
         f.Times.Where(kv => kv.Value.Any(v => v != 0))
-            .OrderBy(kv => FlashScore(kv.Value)).ThenBy(kv => FlashBest(kv.Value) is var b && b > 0 ? b : int.MaxValue)
+            .OrderBy(kv => FlashScore(f, kv.Value)).ThenBy(kv => FlashBest(kv.Value) is var b && b > 0 ? b : int.MaxValue)
             .Select(kv => kv.Key).ToList();
 
-    List<RankRow> FlashTop(FlashG f) => Rows(FlashOrder(f), id => Math.Round(FlashScore(f.Times[id])),
+    List<RankRow> FlashTop(FlashG f) => Rows(FlashOrder(f), id => FlashScore(f, f.Times[id]),
         id => FlashBest(f.Times[id]) is var b && b > 0 ? $"最快 {b} ms" : "全部犯規");
 
     // ═══════════════════════ views ═══════════════════════
@@ -280,7 +283,8 @@ public sealed partial class GameEngine
                 return new
                 {
                     game = "flash", round = f.Round, times = t,
-                    avg = played ? Math.Round(FlashScore(t)) : (double?)null,
+                    // Keep the existing wire field for the fastest single time.
+                    avg = played ? FlashScore(f, t) : (int?)null,
                     rank = has && m.Rank > 0 ? m.Rank : idx >= 0 ? idx + 1 : (int?)null,
                     points = has ? m.Pts : (int?)null,
                 };

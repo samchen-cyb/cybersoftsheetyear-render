@@ -1,12 +1,11 @@
 // Authoritative game engine used by the mock client (one leader tab runs it).
 // Server/Game/GameEngine.cs implements the same rules for production.
 import {
-  CONFIRM_TOKEN, DUEL_TEAMS, GAME_ORDER, duelTeamOf,
-  type AdminCommand, type HerdQuestion, type CircleBest, type Stage, type TapGame, type AdminState, type Choice, type CommandResult, type GameId, type GameState, type Jump,
-  type LivePatch, type LotteryWin, type Phase, type PlayerSelf, type PlayerTag, type QuizQuestion, type RankRow,
-  type RegisterResult, type Role, type SelfGame, type ServerEvents, type Snapshot, type TagColor, type WolfRunner,
+  CONFIRM_TOKEN, GAME_ORDER,
+  type AdminCommand, type HerdQuestion, type CircleBest, type Stage, type TapGame, type AdminState, type CommandResult, type GameId, type GameState, type Jump,
+  type LivePatch, type Phase, type PlayerSelf, type PlayerTag, type RankRow,
+  type RegisterResult, type Role, type SelfGame, type ServerEvents, type Snapshot, type TagColor,
 } from './IGameClient';
-import { DEFAULT_QUIZ } from './defaultQuiz';
 import { DEFAULT_HERD } from './defaultHerd';
 import { BEAD_MS, BEAD_SCALE, MAX_BEADS, ROPE_R, artOf } from './softServe';
 import { circleScore } from '../lib/circleScore';
@@ -16,14 +15,11 @@ const ICE_MS = 60_000;
 const ICE_SLACK_MS = 3000;  // network jitter allowed when checking how fast an ice cream grows      // a round: several ice creams of up to 45 s each
 const HERD_PTS = 20;       // per question, for picking the majority
 const HERD_MS = 10_000;
-const FLASH_ROUNDS = 5, FLASH_TRIAL_ROUNDS = 2, FLASH_GO_MS = 2500, FLASH_BETWEEN_MS = 3000;
+const FLASH_ROUNDS = 3, FLASH_TRIAL_ROUNDS = 2, FLASH_GO_MS = 2500, FLASH_BETWEEN_MS = 3000;
 /** practice runs use demo questions so the real ones stay secret */
-const DEMO_QUIZ: QuizQuestion[] = [{ id: 'demo', text: '試玩題：綿羊會游泳嗎？', options: ['會', '不會', '只會狗爬式', '只在夢裡'], answer: 0 }];
 const DEMO_HERD: HerdQuestion[] = [{ id: 'demo', text: '試玩題：粽子你吃哪一派？', options: ['北部粽', '南部粽'] }];
-const FLASH_MIN_MS = 100, FLASH_MAX_MS = 2500, FLASH_MISS_MS = 1000, FLASH_BEST_OF = 3;
+const FLASH_MIN_MS = 100, FLASH_MAX_MS = 2500, FLASH_MISS_MS = 1000;
 const flashWait = () => 2000 + Math.floor(Math.random() * 3001); // red for 2–5 s, never announced
-const DUEL_PUSH = 3;       // beam sensitivity: 3 × relative lead in taps per member
-const TAP_RATE = 15;       // max taps per second the server accepts
 const RACE_TAP_RATE = 16;  // race in tap mode: two thumbs manage ~12–14 taps/s, so the anti-autoclicker cap sits above that
 
 export type Target = 'host' | 'admin' | 'players' | { player: string };
@@ -34,25 +30,16 @@ interface Conn { role: Role; playerId?: string; admin?: boolean }
 
 const COUNTDOWN_MS = 3200;
 const RANK_POINTS = (rank: number) => (rank === 1 ? 100 : rank === 2 ? 80 : rank === 3 ? 60 : rank <= 10 ? 40 : 10);
-const WOLF_GRACE_MS = 600;
 const CROSS_MS: Record<1 | 2 | 3, number> = { 1: 3400, 2: 2500, 3: 1800 };
 /** first jump: 0.55 × the slowest crossing (1870 ms) plus a beat, so no sheep appears mid-field */
 const FLOCK_LEAD_MS = 2400;
 
 type CountG = { game: 'count'; sub: 'flock' | 'answer' | 'reveal'; endsAt?: number; actual: number; jumps: Jump[]; startAt: number;
   guesses: Map<string, { v: number; at: number }>; top10: RankRow[]; mine: Map<string, { rank: number; pts: number }> };
-type QuizG = { game: 'quiz'; bank: QuizQuestion[]; sub: 'question' | 'reveal'; index: number; qStart: number; endsAt?: number;
-  answers: Map<string, { c: Choice; ms: number }>; totals: Map<string, number>; lastPts: Map<string, number>;
-  dist: [number, number, number, number] };
 type RaceG = { game: 'race'; mode: 'shake' | 'tap'; goal: number; rate: number; startAt: number; endsAt: number;
   counts: Map<string, number>; raw: Map<string, number>; order: string[]; seqs: Map<string, number>; mine: Map<string, { rank: number; pts: number }> };
 type ShearG = { game: 'shear'; startAt: number; endsAt: number; counts: Map<string, number>; raw: Map<string, number>; total: number; woolPerSheep: number;
   rate: number; seqs: Map<string, number>; mine: Map<string, { rank: number; pts: number }> };
-type WolfG = { game: 'wolf'; sub: 'green' | 'yellow' | 'red'; lightStart: number; lightEndsAt: number; round: number; maxRounds: number;
-  participants: Set<string>; alive: Set<string>; pos: Map<string, number>; since: Map<string, number>; moved: Set<string>;
-  reasons: Map<string, 'moved-on-red' | 'idle' | 'cut'>; cycleCaught: string[]; redChecked: boolean; caughtRecent: string[];
-  mine: Map<string, { rank: number; pts: number }>; target: number };
-type LotteryG = { game: 'lottery'; sub: 'pen' | 'drawing' | 'winner'; revealAt?: number; winners: string[] };
 type Mine = Map<string, { rank: number; pts: number }>;
 /** status 0 piping, 1 finished, 2 fell */
 type IcePiece = { no: number; startAt: number; flat: number[]; flavor: number; status: 0 | 1 | 2; cm: number };
@@ -65,23 +52,21 @@ type FlashG = { game: 'flash'; sub: 'wait' | 'go' | 'between'; round: number; to
   times: Map<string, number[]>; roundTop: RankRow[]; mine: Mine };
 type CircleG = { game: 'circle'; startAt: number; endsAt: number; attempts: number;
   best: Map<string, { score: number; points: number[]; at: number }>; last: Map<string, number>; tries: Map<string, number>; mine: Mine };
-type DuelG = { game: 'duel'; startAt: number; endsAt: number; rate: number; counts: Map<string, number>; raw: Map<string, number>; seqs: Map<string, number>;
-  team: Map<string, 0 | 1>; members: [number, number]; taps: [number, number]; pos: number; winner?: 0 | 1 | -1; mine: Mine };
-type G = CountG | QuizG | HerdG | FlashG | RaceG | ShearG | WolfG | LotteryG | IceG | CircleG | DuelG;
+type G = CountG | HerdG | FlashG | RaceG | ShearG | IceG | CircleG;
 
-/** Flash: average of the best 3 of 5 rounds; a false start or a missed round counts as 1000 ms. */
-const flashScore = (t: number[]) => {
-  const v = t.map(x => (x > 0 ? x : FLASH_MISS_MS)).sort((a, b) => a - b).slice(0, FLASH_BEST_OF);
-  return v.reduce((a, b) => a + b, 0) / v.length;
+/** Count a tap immediately, but only charge a missed round once it closes. */
+const flashScore = (g: FlashG, t: number[]) => {
+  const rounds = g.sub === 'between' || t[g.round - 1] !== 0 ? g.round : g.round - 1;
+  return Math.min(...t.slice(0, rounds).map(x => (x > 0 ? x : FLASH_MISS_MS)));
 };
 /** Height in cm of beads as sent (ints, see softServe), from their highest y. */
 const iceCm = (maxY: number) => Math.round((maxY / BEAD_SCALE + ROPE_R) * 100) / 10;
 const flashBest = (t: number[]) => { const v = t.filter(x => x > 0); return v.length ? Math.min(...v) : 0; };
 
 export interface EngineSave {
-  players: PlayerRec[]; quiz: QuizQuestion[]; herd?: HerdQuestion[]; winners: LotteryWin[]; finalists: string[]; completed: string[];
+  players: PlayerRec[]; herd?: HerdQuestion[]; completed: string[];
   stages?: Stage[]; current?: string | null;
-  roomCode: string; options: Snapshot['options']; lottery: AdminState['lottery']; tagSeq: number;
+  roomCode: string; options: Snapshot['options']; tagSeq: number;
   phase: Phase; prevRanks: [string, number][];
 }
 
@@ -97,12 +82,8 @@ export class GameEngine {
   private completed = new Set<string>();   // stage ids already played
   private stages: Stage[] = DEFAULT_STAGES();
   private current: string | null = null;  // stage the phase belongs to
-  finalists = new Set<string>();
-  private winners: LotteryWin[] = [];
-  quiz: QuizQuestion[] = structuredClone(DEFAULT_QUIZ);
   herd: HerdQuestion[] = structuredClone(DEFAULT_HERD);
-  private options: Snapshot['options'] = { raceMode: 'tap', wolfFinalists: 10 };
-  private lottery: AdminState['lottery'] = { prize: '頭獎', draw: 1, pool: 'all', excludeWinners: true };
+  private options: Snapshot['options'] = { raceMode: 'tap' };
   g: G | null = null;
   private roundPoints = new Map<string, number>();
   private prevRanks = new Map<string, number>();
@@ -111,7 +92,6 @@ export class GameEngine {
   private dSnap = true; private dLive = false; private dAdmin = true; private dSelfAll = false; private dSelfLive = false;
   private dSelf = new Set<string>();
   private joined: PlayerTag[] = [];
-  private caughtBuf: PlayerTag[] = [];
   private lastLive = 0; private lastSelfLive = 0; private lastAdmin = 0; private lastJoin = 0;
 
   constructor(private emit: Emit) {}
@@ -125,7 +105,6 @@ export class GameEngine {
     const c = this.conns.get(connId);
     this.conns.delete(connId);
     if (c?.playerId) {
-      this.releaseHold(c.playerId);
       this.dSnap = true; this.dAdmin = true;
     }
   }
@@ -176,19 +155,6 @@ export class GameEngine {
     return ok();
   }
 
-  answerQuiz(connId: string, index: number, c: Choice): CommandResult {
-    const id = this.playerOf(connId);
-    const g = this.g;
-    if (!id) return fail('請先進場');
-    if (g?.game !== 'quiz' || g.sub !== 'question' || g.index !== index) return fail('這題已經結束了');
-    if (![0, 1, 2, 3].includes(c)) return fail('選項不正確');
-    if (g.answers.has(id)) return fail('已經作答過了');
-    g.answers.set(id, { c, ms: Date.now() - g.qStart });
-    g.dist[c]++;
-    this.dSelf.add(id); this.dLive = true;
-    return ok();
-  }
-
   sendTaps(connId: string, game: TapGame, batchSeq: number, delta: number): CommandResult {
     const id = this.playerOf(connId);
     const g = this.g;
@@ -206,7 +172,7 @@ export class GameEngine {
    * Lets a player's reported taps through, up to the speed cap. Taps over the cap are kept, not dropped,
    * and get through as the cap rises (settleTaps), so a fast tapper's phone and the stage agree.
    */
-  private credit(g: RaceG | ShearG | DuelG, id: string, now: number) {
+  private credit(g: RaceG | ShearG, id: string, now: number) {
     const elapsed = Math.max(0, (now - g.startAt) / 1000);
     const cap = Math.floor(elapsed * g.rate) + 5;
     const cur = g.counts.get(id) ?? 0;
@@ -216,11 +182,10 @@ export class GameEngine {
     g.counts.set(id, next);
     if (g.game === 'race' && next >= g.goal && !g.order.includes(id)) g.order.push(id);
     if (g.game === 'shear') g.total += next - cur;
-    if (g.game === 'duel') this.duelTaps(g, id, next - cur);
     this.dLive = true; this.dSelfLive = true;
   }
   /** Every tick: credit taps that were held back by the cap. */
-  private settleTaps(g: RaceG | ShearG | DuelG, now: number) {
+  private settleTaps(g: RaceG | ShearG, now: number) {
     for (const [id, raw] of g.raw) if (raw > (g.counts.get(id) ?? 0)) this.credit(g, id, now);
   }
 
@@ -308,38 +273,6 @@ export class GameEngine {
     return ok();
   }
 
-  wolfHold(connId: string, holding: boolean) {
-    const id = this.playerOf(connId);
-    const g = this.g;
-    if (!id || g?.game !== 'wolf' || this.phase.kind !== 'playing' || !g.alive.has(id)) return;
-    const now = Date.now();
-    if (holding) {
-      if (g.since.has(id)) return;
-      if (g.sub === 'red' && now - g.lightStart > WOLF_GRACE_MS) { this.wolfCatch(g, id, 'moved-on-red'); return; }
-      g.since.set(id, g.sub === 'red' ? g.lightEndsAt : now); // holding through a red grace window earns nothing
-    } else {
-      this.accrue(g, id, now);
-      g.since.delete(id);
-    }
-  }
-
-  private releaseHold(id: string) {
-    const g = this.g;
-    if (g?.game === 'wolf' && g.since.has(id)) { this.accrue(g, id, Date.now()); g.since.delete(id); }
-  }
-
-  private accrue(g: WolfG, id: string, now: number) {
-    const since = g.since.get(id);
-    if (since === undefined || g.sub === 'red') return;
-    const dt = Math.max(0, now - since) / 1000;
-    if (dt > 0) {
-      g.pos.set(id, (g.pos.get(id) ?? 0) + dt);
-      g.moved.add(id);
-      g.since.set(id, now);
-      this.dSelfLive = true; this.dLive = true;
-    }
-  }
-
   // ═════════════════════════════ admin API ═════════════════════════════
   adminLogin(connId: string) {
     const c = this.conns.get(connId) ?? { role: 'admin' as Role };
@@ -360,7 +293,6 @@ export class GameEngine {
         if (!st) return fail('找不到這個關卡，請重新整理');
         if (busy) return fail('目前關卡還在進行，請先結束或跳過');
         if (cmd.options?.raceMode) this.options.raceMode = cmd.options.raceMode;
-        if (cmd.options?.wolfFinalists) this.options.wolfFinalists = clamp(cmd.options.wolfFinalists, 1, 100);
         return this.enterStage(st);
       }
       case 'stageAdd': {
@@ -401,12 +333,10 @@ export class GameEngine {
         return this.setPhase({ kind: 'rules', game: cur });
       case 'startTrial': {
         if (p.kind !== 'rules') return fail('請先顯示規則');
-        if (p.game === 'lottery') return fail('抽獎沒有試玩');
         return this.setPhase({ kind: 'countdown', game: p.game, endsAt: Date.now() + COUNTDOWN_MS, trial: true });
       }
       case 'startCountdown': {
         if (p.kind !== 'rules') return fail('請先顯示規則');
-        if (p.game === 'lottery') { this.startGame('lottery'); return ok(); }
         return this.setPhase({ kind: 'countdown', game: p.game, endsAt: Date.now() + COUNTDOWN_MS });
       }
       case 'advance': return this.advance();
@@ -438,34 +368,11 @@ export class GameEngine {
           return this.setPhase({ kind: 'rules', game: cur });
         }
         for (const r of this.players.values()) r.totalScore = 0;
-        this.completed.clear(); this.finalists.clear(); this.winners = []; this.prevRanks.clear();
+        this.completed.clear(); this.prevRanks.clear();
         this.roundPoints.clear(); this.g = null; this.current = null;
         this.dSelfAll = true;
         return this.setPhase({ kind: 'lobby' });
       }
-      case 'quizUpsert': {
-        if (this.g?.game === 'quiz') return fail('快問快答進行中，結束後再編輯');
-        const q = cmd.question;
-        if (!q.text.trim() || q.options.some(o => !o.trim())) return fail('題目和四個選項都要填');
-        const i = this.quiz.findIndex(x => x.id === q.id);
-        const clean: QuizQuestion = { id: q.id || rid(8), text: q.text.trim(), options: q.options.map(o => o.trim()) as QuizQuestion['options'], answer: q.answer };
-        if (i >= 0) this.quiz[i] = clean; else this.quiz.push(clean);
-        this.dAdmin = true; return ok();
-      }
-      case 'quizDelete':
-        if (this.g?.game === 'quiz') return fail('快問快答進行中，結束後再編輯');
-        if (this.quiz.length <= 1) return fail('至少要保留一題');
-        this.quiz = this.quiz.filter(q => q.id !== cmd.id); this.dAdmin = true; return ok();
-      case 'quizReorder': {
-        if (this.g?.game === 'quiz') return fail('快問快答進行中，結束後再編輯');
-        const map = new Map(this.quiz.map(q => [q.id, q]));
-        const next = cmd.ids.map(id => map.get(id)).filter((q): q is QuizQuestion => !!q);
-        if (next.length !== this.quiz.length) return fail('題目清單不一致，請重新整理');
-        this.quiz = next; this.dAdmin = true; return ok();
-      }
-      case 'quizRestoreDefaults':
-        if (this.g?.game === 'quiz') return fail('快問快答進行中，結束後再編輯');
-        this.quiz = structuredClone(DEFAULT_QUIZ); this.dAdmin = true; return ok();
       case 'herdUpsert': {
         if (this.g?.game === 'herd' && this.phase.kind === 'playing') return fail('羊群心理學進行中，結束後再編輯');
         const q = cmd.question;
@@ -491,14 +398,10 @@ export class GameEngine {
       case 'herdRestoreDefaults':
         if (this.g?.game === 'herd' && this.phase.kind === 'playing') return fail('羊群心理學進行中，結束後再編輯');
         this.herd = structuredClone(DEFAULT_HERD); this.dAdmin = true; return ok();
-      case 'lotteryConfig':
-        this.lottery = { prize: cmd.prize.trim().slice(0, 30) || '幸運獎', draw: clamp(cmd.draw, 1, 20), pool: cmd.pool, excludeWinners: cmd.excludeWinners };
-        this.dAdmin = true; this.dSnap = true; return ok();
-      case 'lotteryDraw': return this.lotteryDraw();
       case 'playerRemove': {
         const r = this.players.get(cmd.id);
         if (!r) return fail('找不到玩家');
-        this.players.delete(cmd.id); this.byToken.delete(r.token); this.byEmp.delete(r.tag.empNo); this.finalists.delete(cmd.id);
+        this.players.delete(cmd.id); this.byToken.delete(r.token); this.byEmp.delete(r.tag.empNo);
         for (const [cid, c] of this.conns) if (c.playerId === cmd.id) { c.playerId = undefined; this.conns.set(cid, c); }
         this.emit({ player: cmd.id }, 'Kicked', { reason: 'unbound' });
         this.dSnap = this.dAdmin = true; return ok();
@@ -524,19 +427,10 @@ export class GameEngine {
           if (g.sub === 'answer') { this.countReveal(); return ok(); }
           this.endGame(); return ok();
         }
-        if (g.game === 'quiz') {
-          if (g.sub === 'question') { this.quizReveal(); return ok(); }
-          if (g.index + 1 < g.bank.length) { this.quizNext(); return ok(); }
-          this.endGame(); return ok();
-        }
         if (g.game === 'herd') {
           if (g.sub === 'question') { this.herdReveal(); return ok(); }
           if (g.index + 1 < g.questions.length) { this.herdNext(); return ok(); }
           this.endGame(); return ok();
-        }
-        if (g.game === 'lottery') {
-          if (g.sub === 'drawing') return fail('抽獎中');
-          return this.lotteryDraw();
         }
         this.endGame(); return ok();
       case 'roundResult':
@@ -600,12 +494,6 @@ export class GameEngine {
           guesses: new Map(), top10: [], mine: new Map() };
         break;
       }
-      case 'quiz':
-        this.g = { game: 'quiz', bank: trial ? structuredClone(DEMO_QUIZ) : structuredClone(this.quiz), sub: 'question', index: -1, qStart: 0,
-          answers: new Map(), totals: new Map(), lastPts: new Map(), dist: [0, 0, 0, 0] };
-        this.phase = { kind: 'playing', game, ...T };
-        this.quizNext();
-        return;
       case 'race': {
         const shake = this.options.raceMode === 'shake';
         this.g = { game: 'race', mode: this.options.raceMode, goal: shake ? 80 : 120, rate: shake ? 6 : RACE_TAP_RATE, startAt: now,
@@ -615,15 +503,6 @@ export class GameEngine {
       case 'shear':
         this.g = { game: 'shear', startAt: now, endsAt: now + 20_000, counts: new Map(), raw: new Map(), total: 0,
           woolPerSheep: Math.max(60, online.size * 16), rate: 15, seqs: new Map(), mine: new Map() };
-        break;
-      case 'wolf':
-        this.g = { game: 'wolf', sub: 'green', lightStart: now, lightEndsAt: now + 4500, round: 1,
-          participants: new Set(online), alive: new Set(online), pos: new Map(), since: new Map(), moved: new Set(),
-          reasons: new Map(), cycleCaught: [], redChecked: false, caughtRecent: [], mine: new Map(),
-          target: this.options.wolfFinalists, maxRounds: trial ? 2 : 12 };
-        break;
-      case 'lottery':
-        this.g = { game: 'lottery', sub: 'pen', winners: [] };
         break;
       case 'icecream':
         this.g = { game: 'icecream', startAt: now, endsAt: now + ICE_MS, pieces: new Map(), best: new Map(), mine: new Map() };
@@ -639,14 +518,6 @@ export class GameEngine {
       case 'circle':
         this.g = { game: 'circle', startAt: now, endsAt: now + 30_000, attempts: 0, best: new Map(), last: new Map(), tries: new Map(), mine: new Map() };
         break;
-      case 'duel': {
-        const team = new Map<string, 0 | 1>();
-        const members: [number, number] = [0, 0];
-        for (const id of online) { const t = duelTeamOf(this.players.get(id)!.tag.tagNo); team.set(id, t); members[t]++; }
-        this.g = { game: 'duel', startAt: now, endsAt: now + 25_000, rate: TAP_RATE, counts: new Map(), raw: new Map(), seqs: new Map(),
-          team, members, taps: [0, 0], pos: 0, mine: new Map() };
-        break;
-      }
     }
     this.setPhase({ kind: 'playing', game, ...T });
     this.dLive = true;
@@ -666,12 +537,6 @@ export class GameEngine {
         if (g.sub !== 'reveal') this.countReveal();
         top10 = g.top10;
         break;
-      case 'quiz': {
-        if (g.sub === 'question') this.quizReveal();
-        const ids = [...g.totals.entries()].sort((a, b) => b[1] - a[1]).map(e => e[0]);
-        top10 = rows(ids, id => g.totals.get(id) ?? 0);
-        break;
-      }
       case 'race': {
         const ids = [...g.order, ...[...g.counts.entries()].filter(([id, c]) => c > 0 && !g.order.includes(id)).sort((a, b) => b[1] - a[1]).map(e => e[0])];
         this.award('race', ids, [...g.counts.keys()].filter(id => (g.counts.get(id) ?? 0) > 0), g.mine);
@@ -684,17 +549,6 @@ export class GameEngine {
         top10 = rows(ids, id => g.counts.get(id) ?? 0);
         break;
       }
-      case 'wolf': {
-        this.wolfFinish(g);
-        const ids = [...g.alive].sort((a, b) => (g.pos.get(b) ?? 0) - (g.pos.get(a) ?? 0));
-        top10 = rows(ids, id => Math.round((g.pos.get(id) ?? 0) * 10) / 10, () => '決賽者');
-        break;
-      }
-      case 'lottery':
-        if (this.current) this.completed.add(this.current);
-        this.g = null;
-        this.showLeaderboard();
-        return;
       case 'icecream': {
         // pieces still being piped when time runs out count as finished
         for (const [pid, p] of g.pieces) if (p.status === 0) this.iceFinish(g, pid, p, 1, Date.now());
@@ -713,15 +567,10 @@ export class GameEngine {
         top10 = this.herdTop(g);
         break;
       case 'flash': {
-        if (g.sub !== 'between') this.flashBetween(g, Date.now());
+        if (g.sub === 'go') this.flashBetween(g, Date.now());
         const ids = this.flashOrder(g);
         this.award('flash', ids, ids, g.mine);
         top10 = this.flashTop(g);
-        break;
-      }
-      case 'duel': {
-        this.duelFinish(g);
-        top10 = this.duelMvp(g, 10);
         break;
       }
     }
@@ -778,74 +627,6 @@ export class GameEngine {
     this.dSnap = this.dSelfAll = true;
   }
 
-  // ── quiz
-  private quizNext() {
-    const g = this.g as QuizG;
-    g.index++;
-    g.sub = 'question'; g.answers.clear(); g.lastPts.clear(); g.dist = [0, 0, 0, 0];
-    g.qStart = Date.now(); g.endsAt = g.qStart + 10_000;
-    this.dSnap = this.dSelfAll = true; this.dLive = true;
-  }
-  private quizReveal() {
-    const g = this.g as QuizG;
-    const q = g.bank[g.index];
-    for (const [id, a] of g.answers) {
-      if (a.c !== q.answer) { g.lastPts.set(id, 0); continue; }
-      const pts = 50 + Math.round(50 * Math.max(0, 1 - a.ms / 10_000));
-      g.lastPts.set(id, pts);
-      g.totals.set(id, (g.totals.get(id) ?? 0) + pts);
-      this.addPoints(id, pts);
-    }
-    g.sub = 'reveal'; g.endsAt = undefined;
-    this.dSnap = this.dSelfAll = true;
-  }
-
-  // ── wolf
-  private wolfCatch(g: WolfG, id: string, reason: 'moved-on-red' | 'idle') {
-    if (!g.alive.delete(id)) return;
-    g.since.delete(id);
-    g.reasons.set(id, reason);
-    g.cycleCaught.push(id);
-    g.caughtRecent.unshift(id); if (g.caughtRecent.length > 14) g.caughtRecent.pop();
-    const t = this.players.get(id)?.tag; if (t) this.caughtBuf.push(t);
-    this.dSelf.add(id); this.dLive = true;
-  }
-  private wolfTick(g: WolfG, now: number) {
-    if (g.sub === 'red' && !g.redChecked && now - g.lightStart >= WOLF_GRACE_MS) {
-      g.redChecked = true;
-      for (const id of [...g.since.keys()]) this.wolfCatch(g, id, 'moved-on-red');
-    }
-    if (now < g.lightEndsAt) return;
-    if (g.sub === 'green') {
-      g.sub = 'yellow'; g.lightStart = now; g.lightEndsAt = now + 1300;
-    } else if (g.sub === 'yellow') {
-      for (const id of g.since.keys()) this.accrue(g, id, now);
-      for (const id of [...g.alive]) if (!g.moved.has(id)) this.wolfCatch(g, id, 'idle');
-      g.sub = 'red'; g.lightStart = now; g.lightEndsAt = now + 2600; g.redChecked = false;
-    } else {
-      if (g.alive.size === 0) {
-        for (const id of g.cycleCaught) { g.alive.add(id); g.reasons.delete(id); this.dSelf.add(id); }
-        g.caughtRecent = [];
-      }
-      if (g.alive.size <= g.target || g.round >= g.maxRounds) { this.endGame(); return; }
-      g.round++;
-      g.sub = 'green'; g.lightStart = now; g.lightEndsAt = now + Math.max(2000, 5000 - g.round * 250 + Math.random() * 1200);
-      g.moved.clear(); g.cycleCaught = [];
-      for (const id of g.since.keys()) g.since.set(id, now);
-    }
-    this.dSnap = this.dSelfAll = true; this.dLive = true;
-  }
-  private wolfFinish(g: WolfG) {
-    const now = Date.now();
-    for (const id of g.since.keys()) this.accrue(g, id, now);
-    g.since.clear();
-    const surv = [...g.alive].sort((a, b) => (g.pos.get(b) ?? 0) - (g.pos.get(a) ?? 0));
-    for (const id of surv.slice(g.target)) { g.alive.delete(id); g.reasons.set(id, 'cut'); }
-    const final = surv.slice(0, g.target);
-    if (!this.trial) this.finalists = new Set(final); // a practice run picks no finalists
-    this.award('wolf', final, [...g.participants], g.mine);
-  }
-
   // ── herd
   private herdNext() {
     const g = this.g as HerdG;
@@ -887,12 +668,12 @@ export class GameEngine {
   private flashOrder(g: FlashG): string[] {
     const best = (t: number[]) => flashBest(t) || Infinity;
     return [...g.times.entries()].filter(e => e[1].some(v => v !== 0))
-      .sort((a, b) => flashScore(a[1]) - flashScore(b[1]) || best(a[1]) - best(b[1])).map(e => e[0]);
+      .sort((a, b) => flashScore(g, a[1]) - flashScore(g, b[1]) || best(a[1]) - best(b[1])).map(e => e[0]);
   }
   private flashTop(g: FlashG): RankRow[] {
     return this.flashOrder(g).slice(0, 10).flatMap((id, i) => {
       const tag = this.players.get(id)?.tag; const t = g.times.get(id)!; const b = flashBest(t);
-      return tag ? [{ rank: i + 1, player: tag, value: Math.round(flashScore(t)), detail: b ? `最快 ${b} ms` : '全部犯規' }] : [];
+      return tag ? [{ rank: i + 1, player: tag, value: flashScore(g, t), detail: b ? `最快 ${b} ms` : '全部犯規' }] : [];
     });
   }
 
@@ -939,71 +720,19 @@ export class GameEngine {
     });
   }
 
-  // ── duel
-  private duelTaps(g: DuelG, id: string, n: number) {
-    let t = g.team.get(id);
-    if (t === undefined) { // joined after the start: enlist on the first tap
-      t = duelTeamOf(this.players.get(id)!.tag.tagNo);
-      g.team.set(id, t); g.members[t]++;
-    }
-    g.taps[t] += n;
-    const avg = (k: 0 | 1) => g.taps[k] / Math.max(1, g.members[k]);
-    // relative lead, damped at the very start so the first few taps don't fling the beam
-    g.pos = Math.max(-1, Math.min(1, (DUEL_PUSH * (avg(0) - avg(1))) / (avg(0) + avg(1) + 20)));
-  }
-  private duelFinish(g: DuelG) {
-    g.winner = g.pos > 0 ? 0 : g.pos < 0 ? 1 : -1;
-    g.mine.clear();
-    for (const [id, c] of g.counts) {
-      if (c <= 0) continue;
-      const pts = g.winner === -1 ? 40 : g.team.get(id) === g.winner ? 60 : 20;
-      g.mine.set(id, { rank: 0, pts }); this.addPoints(id, pts);
-    }
-  }
-  private duelMvp(g: DuelG, n: number): RankRow[] {
-    return [...g.counts.entries()].filter(e => e[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, n)
-      .flatMap(([id, v], i) => { const t = this.players.get(id)?.tag; return t ? [{ rank: i + 1, player: t, value: v, detail: DUEL_TEAMS[g.team.get(id) ?? 0] }] : []; });
-  }
-  private duelTeams(g: DuelG): [{ name: string; members: number; taps: number }, { name: string; members: number; taps: number }] {
-    return [0, 1].map(k => ({ name: DUEL_TEAMS[k], members: g.members[k], taps: g.taps[k] })) as never;
-  }
-
-  // ── lottery
-  private pool(): string[] {
-    let ids = this.lottery.pool === 'finalists' ? [...this.finalists].filter(id => this.players.has(id)) : [...this.players.keys()];
-    if (this.lottery.excludeWinners) { const won = new Set(this.winners.map(w => w.player.id)); ids = ids.filter(id => !won.has(id)); }
-    return ids;
-  }
-  private lotteryDraw(): CommandResult {
-    const g = this.g;
-    if (g?.game !== 'lottery' || this.phase.kind !== 'playing') return fail('請先開始羊圈抽獎');
-    if (g.sub === 'drawing') return fail('抽獎中');
-    const pool = this.pool();
-    if (pool.length === 0) return fail(this.lottery.pool === 'finalists' ? '沒有可抽的決賽者（先玩狼來了，或改成全體玩家）' : '抽獎池是空的');
-    const winners: string[] = [];
-    const bag = [...pool];
-    for (let i = 0; i < this.lottery.draw && bag.length; i++) winners.push(bag.splice(secureInt(bag.length), 1)[0]);
-    g.winners = winners; g.sub = 'drawing'; g.revealAt = Date.now() + 6500;
-    this.dSnap = this.dSelfAll = true;
-    return ok();
-  }
-
   // ═════════════════════════════ tick & flush ═════════════════════════════
   tick() {
     const now = Date.now();
     const p = this.phase;
     if (p.kind === 'countdown' && now >= p.endsAt) this.startGame(p.game);
     const g = this.g;
-    if (this.phase.kind === 'playing' && g && (g.game === 'race' || g.game === 'shear' || g.game === 'duel')) this.settleTaps(g, now);
+    if (this.phase.kind === 'playing' && g && (g.game === 'race' || g.game === 'shear')) this.settleTaps(g, now);
     if (this.phase.kind === 'playing' && g) {
       const online = this.onlineIds().size;
       switch (g.game) {
         case 'count':
           if (g.sub === 'flock' && now >= (g.endsAt ?? 0)) this.countToAnswer();
           else if (g.sub === 'answer' && (now >= (g.endsAt ?? 0) || (g.guesses.size > 0 && g.guesses.size >= online))) this.countReveal();
-          break;
-        case 'quiz':
-          if (g.sub === 'question' && (now >= (g.endsAt ?? 0) || (g.answers.size > 0 && g.answers.size >= online))) this.quizReveal();
           break;
         case 'race':
           if (now >= g.endsAt || (g.order.length > 0 && g.order.length >= Math.min(10, Math.max(1, online)))) this.endGame();
@@ -1032,19 +761,6 @@ export class GameEngine {
             this.dSnap = this.dSelfAll = true; this.dLive = true;
           }
           break;
-        case 'duel':
-          if (now >= g.endsAt || Math.abs(g.pos) >= 1) this.endGame();
-          break;
-        case 'wolf':
-          this.wolfTick(g, now);
-          break;
-        case 'lottery':
-          if (g.sub === 'drawing' && now >= (g.revealAt ?? 0)) {
-            for (const id of g.winners) { const t = this.players.get(id)?.tag; if (t) this.winners.push({ player: t, prize: this.lottery.prize, at: now }); }
-            g.sub = 'winner';
-            this.dSnap = this.dSelfAll = this.dAdmin = true;
-          }
-          break;
       }
     }
     this.flush(now);
@@ -1067,7 +783,6 @@ export class GameEngine {
       this.emit('host', 'PlayersJoined', this.joined.splice(0));
       this.lastJoin = now;
     }
-    if (this.caughtBuf.length) this.emit('host', 'WolfCaught', this.caughtBuf.splice(0));
 
     const selfIds = new Set<string>(this.dSelf);
     if (this.dSelfAll) for (const id of this.onlineIds()) selfIds.add(id);
@@ -1122,11 +837,6 @@ export class GameEngine {
     return [...g.counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10)
       .flatMap(([id, v], i) => { const t = this.players.get(id)?.tag; return t ? [{ rank: i + 1, player: t, value: v }] : []; });
   }
-  private wolfFront(g: WolfG): WolfRunner[] {
-    return [...g.alive].sort((a, b) => (g.pos.get(b) ?? 0) - (g.pos.get(a) ?? 0)).slice(0, 40)
-      .flatMap(id => { const t = this.players.get(id)?.tag; return t ? [{ player: t, position: Math.round((g.pos.get(id) ?? 0) * 100) / 100 }] : []; });
-  }
-
   private gameState(view: 'host' | 'player'): GameState | null {
     const g = this.g;
     if (!g) return null;
@@ -1136,22 +846,11 @@ export class GameEngine {
         return { game: 'count', sub: g.sub, endsAt: g.endsAt, answered: g.guesses.size,
           flock: host ? { startAt: g.startAt, jumps: g.jumps } : undefined,
           actual: g.sub === 'reveal' ? g.actual : undefined, top10: g.sub === 'reveal' ? g.top10 : undefined };
-      case 'quiz': {
-        const q = g.bank[g.index];
-        const top10 = [...g.totals.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10)
-          .flatMap(([id, v], i) => { const t = this.players.get(id)?.tag; return t ? [{ rank: i + 1, player: t, value: v }] : []; });
-        return { game: 'quiz', sub: g.sub, index: g.index, total: g.bank.length, endsAt: g.endsAt, timeLimit: 10_000,
-          question: q ? { text: q.text, options: q.options } : undefined, answered: g.answers.size,
-          reveal: g.sub === 'reveal' && q ? { correct: q.answer, distribution: [...g.dist] as [number, number, number, number], top10 } : undefined };
-      }
       case 'race':
         return { game: 'race', sub: 'running', endsAt: g.endsAt, goal: g.goal, mode: g.mode, lanes: this.raceLanes(g),
           finishers: g.order.length, participants: [...g.counts.values()].filter(c => c > 0).length };
       case 'shear':
         return { game: 'shear', sub: 'running', endsAt: g.endsAt, totalSnips: g.total, woolPerSheep: g.woolPerSheep, top10: this.shearTop(g) };
-      case 'wolf':
-        return { game: 'wolf', sub: g.sub, lightEndsAt: g.lightEndsAt, round: g.round, alive: g.alive.size,
-          participants: g.participants.size, finalistsTarget: g.target, caught: this.tagsOf(g.caughtRecent), front: host ? this.wolfFront(g) : [] };
       case 'icecream':
         return { game: 'icecream', sub: 'running', endsAt: g.endsAt, top10: this.iceTop(g, true, host ? 3 : 0), players: g.pieces.size, pouring: this.icePouring(g), highest: this.iceHighest(g) };
       case 'herd': {
@@ -1170,15 +869,6 @@ export class GameEngine {
       }
       case 'circle':
         return { game: 'circle', sub: 'running', endsAt: g.endsAt, top10: this.circleTop(g), best: host ? this.circleBest(g) : [], attempts: g.attempts };
-      case 'duel':
-        return { game: 'duel', sub: 'running', endsAt: g.endsAt, pos: g.pos, teams: this.duelTeams(g), mvp: this.duelMvp(g, 5) };
-      case 'lottery': {
-        const pool = this.pool();
-        return { game: 'lottery', sub: g.sub, prize: this.lottery.prize, draw: this.lottery.draw, pool: this.lottery.pool,
-          excludeWinners: this.lottery.excludeWinners, poolSize: pool.length,
-          penPlayers: host ? this.tagsOf(g.sub === 'pen' ? pool : new Set([...pool, ...g.winners])) : undefined,
-          winners: host || g.sub === 'winner' ? this.tagsOf(g.winners) : undefined, revealAt: g.revealAt };
-      }
     }
   }
 
@@ -1188,10 +878,8 @@ export class GameEngine {
     const online = this.onlineIds().size;
     switch (g.game) {
       case 'count': return { game: 'count', answered: g.guesses.size, online };
-      case 'quiz': return { game: 'quiz', answered: g.answers.size, online };
       case 'race': return { game: 'race', lanes: this.raceLanes(g), finishers: g.order.length, participants: [...g.counts.values()].filter(c => c > 0).length };
       case 'shear': return { game: 'shear', totalSnips: g.total, top10: this.shearTop(g) };
-      case 'wolf': return { game: 'wolf', alive: g.alive.size, front: this.wolfFront(g) };
       case 'icecream': return { game: 'icecream', top10: this.iceTop(g, true, 3), players: g.pieces.size, pouring: this.icePouring(g), highest: this.iceHighest(g) };
       case 'herd': return { game: 'herd', answered: g.answers.size, online };
       case 'flash': {
@@ -1200,7 +888,6 @@ export class GameEngine {
         return { game: 'flash', reacted, fouls };
       }
       case 'circle': return { game: 'circle', top10: this.circleTop(g), best: this.circleBest(g), attempts: g.attempts };
-      case 'duel': return { game: 'duel', pos: g.pos, taps: [...g.taps] as [number, number], mvp: this.duelMvp(g, 5) };
       default: return null;
     }
   }
@@ -1212,13 +899,6 @@ export class GameEngine {
     if (g && (this.phase.kind === 'playing' || this.phase.kind === 'roundResult')) {
       switch (g.game) {
         case 'count': { const m = g.mine.get(id); game = { game: 'count', submitted: g.guesses.get(id)?.v, roundRank: m?.rank, points: m?.pts }; break; }
-        case 'quiz': {
-          const a = g.answers.get(id);
-          const q = g.bank[g.index];
-          game = { game: 'quiz', index: g.index, choice: a?.c, correct: g.sub === 'reveal' && a ? a.c === q?.answer : undefined,
-            points: g.sub === 'reveal' ? g.lastPts.get(id) ?? 0 : undefined, quizTotal: g.totals.get(id) ?? 0 };
-          break;
-        }
         case 'race': {
           const m = g.mine.get(id);
           const lanes = [...g.order, ...[...g.counts.entries()].filter(([x]) => !g.order.includes(x)).sort((a, b) => b[1] - a[1]).map(e => e[0])];
@@ -1229,12 +909,6 @@ export class GameEngine {
         case 'shear': {
           const m = g.mine.get(id);
           game = { game: 'shear', snips: g.counts.get(id) ?? 0, rank: m?.rank, points: m?.pts };
-          break;
-        }
-        case 'wolf': {
-          const m = g.mine.get(id);
-          game = { game: 'wolf', participant: g.participants.has(id), alive: g.alive.has(id), position: Math.round((g.pos.get(id) ?? 0) * 10) / 10,
-            caughtReason: g.reasons.get(id), points: m?.pts };
           break;
         }
         case 'icecream': {
@@ -1256,7 +930,7 @@ export class GameEngine {
           const t = g.times.get(id) ?? new Array<number>(g.total).fill(0);
           const played = t.some(v => v !== 0);
           const idx = !m && played ? this.flashOrder(g).indexOf(id) : -1;
-          game = { game: 'flash', round: g.round, times: [...t], avg: played ? Math.round(flashScore(t)) : undefined,
+          game = { game: 'flash', round: g.round, times: [...t], avg: played ? flashScore(g, t) : undefined,
             rank: m?.rank || (idx >= 0 ? idx + 1 : undefined), points: m?.pts };
           break;
         }
@@ -1267,21 +941,9 @@ export class GameEngine {
             rank: m?.rank || (idx >= 0 ? idx + 1 : undefined), points: m?.pts };
           break;
         }
-        case 'duel': {
-          const m = g.mine.get(id);
-          const team = g.team.get(id) ?? duelTeamOf(r.tag.tagNo);
-          game = { game: 'duel', team, taps: g.counts.get(id) ?? 0,
-            won: g.winner === undefined || g.winner === -1 ? undefined : g.winner === team, points: m?.pts };
-          break;
-        }
-        case 'lottery': {
-          const won = g.sub === 'winner' && g.winners.includes(id);
-          game = { game: 'lottery', inPool: this.pool().includes(id) || g.winners.includes(id), won: won ? { prize: this.lottery.prize } : undefined };
-          break;
-        }
       }
     }
-    return { player: r.tag, totalScore: r.totalScore, rank: ranks.get(id) ?? 0, totalPlayers: this.players.size, finalist: this.finalists.has(id), game };
+    return { player: r.tag, totalScore: r.totalScore, rank: ranks.get(id) ?? 0, totalPlayers: this.players.size, game };
   }
 
   adminState(): AdminState {
@@ -1289,8 +951,8 @@ export class GameEngine {
     const online = this.onlineIds();
     return {
       players: [...this.players.values()].sort((a, b) => ranks.get(a.tag.id)! - ranks.get(b.tag.id)!)
-        .map(r => ({ player: r.tag, totalScore: r.totalScore, rank: ranks.get(r.tag.id)!, online: online.has(r.tag.id), finalist: this.finalists.has(r.tag.id) })),
-      quiz: this.quiz, herd: this.herd, winners: [...this.winners].reverse(), lottery: { ...this.lottery },
+        .map(r => ({ player: r.tag, totalScore: r.totalScore, rank: ranks.get(r.tag.id)!, online: online.has(r.tag.id) })),
+      herd: this.herd,
     };
   }
 
@@ -1298,18 +960,21 @@ export class GameEngine {
   save(): EngineSave {
     const p = this.phase;
     const phase: Phase = p.kind === 'playing' || p.kind === 'countdown' ? { kind: 'rules', game: p.game } : p;
-    return { players: [...this.players.values()], quiz: this.quiz, herd: this.herd, winners: this.winners, finalists: [...this.finalists],
-      completed: [...this.completed], stages: this.stages, current: this.current, roomCode: this.roomCode, options: this.options, lottery: this.lottery, tagSeq: this.tagSeq,
+    return { players: [...this.players.values()], herd: this.herd,
+      completed: [...this.completed], stages: this.stages, current: this.current, roomCode: this.roomCode, options: this.options, tagSeq: this.tagSeq,
       phase, prevRanks: [...this.prevRanks] };
   }
   load(s: EngineSave) {
     this.players.clear(); this.byToken.clear(); this.byEmp.clear();
     for (const r of s.players) { this.players.set(r.tag.id, r); this.byToken.set(r.token, r.tag.id); this.byEmp.set(r.tag.empNo, r.tag.id); }
-    this.quiz = s.quiz; if (s.herd?.length) this.herd = s.herd; this.winners = s.winners; this.finalists = new Set(s.finalists); this.completed = new Set(s.completed);
-    this.stages = s.stages?.length ? s.stages : DEFAULT_STAGES(); // older saves: default ids equal the game ids
+    if (s.herd?.length) this.herd = s.herd;
+    this.stages = s.stages?.filter(x => GAME_ORDER.includes(x.game)) ?? [];
+    if (!this.stages.length) this.stages = DEFAULT_STAGES();
+    const ids = new Set(this.stages.map(x => x.id));
+    this.completed = new Set(s.completed.filter(id => ids.has(id)));
     this.current = s.current && this.stages.some(x => x.id === s.current) ? s.current : null;
-    this.roomCode = s.roomCode; this.options = s.options; this.lottery = s.lottery; this.tagSeq = s.tagSeq;
-    this.phase = s.phase; this.prevRanks = new Map(s.prevRanks); this.g = null;
+    this.roomCode = s.roomCode; this.options = { raceMode: s.options.raceMode }; this.tagSeq = s.tagSeq;
+    this.phase = 'game' in s.phase && !GAME_ORDER.includes(s.phase.game) ? { kind: 'lobby' } : s.phase; this.prevRanks = new Map(s.prevRanks); this.g = null;
     this.dSnap = this.dAdmin = this.dSelfAll = true;
   }
 }
@@ -1321,14 +986,8 @@ function withoutArt(p: Phase): Phase {
 }
 function fail(error: string): CommandResult { return { ok: false, error }; }
 function cleanTitle(t?: string) { const v = t?.trim().slice(0, 20); return v || undefined; }
-function clamp(v: number, a: number, b: number) { return Math.max(a, Math.min(b, Math.round(v))); }
 function rid(n: number) {
   const a = new Uint8Array(n);
   crypto.getRandomValues(a);
   return [...a].map(b => 'abcdefghijkmnpqrstuvwxyz23456789'[b % 32]).join('');
-}
-function secureInt(max: number) {
-  const a = new Uint32Array(1);
-  crypto.getRandomValues(a);
-  return a[0] % max;
 }

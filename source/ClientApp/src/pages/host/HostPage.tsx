@@ -11,14 +11,10 @@ import { music, sceneFor } from './music';
 import { LobbyView } from './Lobby';
 import { CountdownView, LeaderboardView, RoundResultView, RulesView } from './Transitions';
 import { CountStage } from './games/CountStage';
-import { QuizStage } from './games/QuizStage';
 import { RaceStage } from './games/RaceStage';
 import { ShearStage } from './games/ShearStage';
-import { WolfStage } from './games/WolfStage';
-import { LotteryStage } from './games/LotteryStage';
 import { IcecreamStage } from './games/IcecreamStage';
 import { CircleStage } from './games/CircleStage';
-import { DuelStage } from './games/DuelStage';
 import { HerdStage } from './games/HerdStage';
 import { FlashStage } from './games/FlashStage';
 
@@ -173,16 +169,12 @@ function Stage() {
       const g = snapshot!.game;
       view = !g ? null
         : g.game === 'count' ? <CountStage state={g} />
-        : g.game === 'quiz' ? <QuizStage state={g} />
         : g.game === 'race' ? <RaceStage state={g} />
         : g.game === 'shear' ? <ShearStage state={g} />
-        : g.game === 'wolf' ? <WolfStage state={g} />
         : g.game === 'icecream' ? <IcecreamStage state={g} />
         : g.game === 'circle' ? <CircleStage state={g} />
-        : g.game === 'duel' ? <DuelStage state={g} />
         : g.game === 'herd' ? <HerdStage state={g} />
-        : g.game === 'flash' ? <FlashStage state={g} />
-        : <LotteryStage state={g} />;
+        : <FlashStage state={g} />;
       break;
     }
   }

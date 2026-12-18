@@ -1,15 +1,12 @@
 namespace YearEndRanch.Game;
 
-// Ice-cream tower, circle drawing and the magic duel (same rules as ClientApp/src/services/gameEngine.ts).
+// Ice-cream tower and circle drawing (same rules as ClientApp/src/services/gameEngine.ts).
 public sealed partial class GameEngine
 {
     // soft-serve (same numbers as ClientApp/src/services/softServe.ts and gameEngine.ts)
     const int IceMaxBeads = 1100, IceBeadMs = 45, IceBeadScale = 1000;
     const long IceMs = 60_000;      // a round: several ice creams of up to 45 s each
     const long IceSlackMs = 3000;   // network jitter allowed when checking how fast an ice cream grows
-    const double DuelPush = 3;      // beam sensitivity: 3 × relative lead in taps per member
-    public static readonly string[] DuelTeams = ["金羊學院", "藍月學院"];
-    static int DuelTeamOf(int tagNo) => tagNo % 2 == 1 ? 0 : 1;
 
     sealed class IcePiece
     {
@@ -32,12 +29,6 @@ public sealed partial class GameEngine
         public Dictionary<string, (double Score, int[] Points, long At)> Best = new();
         public Dictionary<string, double> Last = new(); public Dictionary<string, int> Tries = new();
         public Dictionary<string, (int Rank, int Pts)> Mine = new();
-    }
-    sealed class DuelG : TapG
-    {
-        public override string Game => "duel";
-        public Dictionary<string, int> Team = new(); public int[] Members = new int[2]; public int[] Taps = new int[2];
-        public double Pos; public int? Winner; // 0, 1, or -1 for a draw
     }
 
     /// <summary>Height in cm (one decimal) of a swirl whose highest bead sits at maxY (× IceBeadScale); the rope is 0.2 thick.</summary>
@@ -118,21 +109,8 @@ public sealed partial class GameEngine
         return CommandResult.Success;
     }
 
-    void DuelTaps(DuelG g, string id, int n)
-    {
-        if (!g.Team.TryGetValue(id, out var t)) // joined after the start: enlist on the first tap
-        {
-            t = DuelTeamOf(Players[id].Tag.TagNo);
-            g.Team[id] = t; g.Members[t]++;
-        }
-        g.Taps[t] += n;
-        double Avg(int k) => g.Taps[k] / (double)Math.Max(1, g.Members[k]);
-        // relative lead, damped at the very start so the first few taps don't fling the beam
-        g.Pos = Math.Clamp(DuelPush * (Avg(0) - Avg(1)) / (Avg(0) + Avg(1) + 20), -1, 1);
-    }
-
     // ═══════════════════════ lifecycle hooks ═══════════════════════
-    bool StartFun(string game, long now, HashSet<string> online, bool trial)
+    bool StartFun(string game, long now, bool trial)
     {
         switch (game)
         {
@@ -142,18 +120,6 @@ public sealed partial class GameEngine
             case "circle":
                 _g = new CircleG { StartAt = now, EndsAt = now + 30_000 };
                 return true;
-            case "duel":
-            {
-                var d = new DuelG { StartAt = now, EndsAt = now + 25_000, Rate = 15 };
-                foreach (var id in online)
-                {
-                    if (!Players.TryGetValue(id, out var r)) continue;
-                    var t = DuelTeamOf(r.Tag.TagNo);
-                    d.Team[id] = t; d.Members[t]++;
-                }
-                _g = d;
-                return true;
-            }
         }
         return StartParty(game, now, trial);
     }
@@ -164,7 +130,6 @@ public sealed partial class GameEngine
         {
             case IceG g when now >= g.EndsAt: EndGame(); break;
             case CircleG g when now >= g.EndsAt: EndGame(); break;
-            case DuelG g when now >= g.EndsAt || Math.Abs(g.Pos) >= 1: EndGame(); break;
             default: TickParty(now, online); break;
         }
     }
@@ -185,18 +150,6 @@ public sealed partial class GameEngine
                 var ids = CircleOrder(g);
                 Award(ids.Where(id => g.Best[id].Score > 0).ToList(), ids, g.Mine);
                 return CircleTop(g, art: true);
-            }
-            case DuelG g:
-            {
-                g.Winner = g.Pos > 0 ? 0 : g.Pos < 0 ? 1 : -1;
-                g.Mine.Clear();
-                foreach (var (id, c) in g.Counts)
-                {
-                    if (c <= 0) continue;
-                    var pts = g.Winner == -1 ? 40 : g.Team.GetValueOrDefault(id) == g.Winner ? 60 : 20;
-                    g.Mine[id] = (0, pts); AddPoints(id, pts);
-                }
-                return DuelMvp(g, 10);
             }
         }
         return EndParty();
@@ -243,17 +196,10 @@ public sealed partial class GameEngine
     object CircleBest(CircleG g) => CircleOrder(g).Where(Players.ContainsKey).Take(3)
         .Select(id => new { player = Players[id].Tag, score = g.Best[id].Score, points = g.Best[id].Points }).ToList();
 
-    List<RankRow> DuelMvp(DuelG g, int n) =>
-        Rows(g.Counts.Where(kv => kv.Value > 0).OrderByDescending(kv => kv.Value).Select(kv => kv.Key), id => g.Counts[id], id => DuelTeams[g.Team.GetValueOrDefault(id)])
-            .Take(n).ToList();
-
-    object DuelTeamsView(DuelG g) => new[] { 0, 1 }.Select(k => new { name = DuelTeams[k], members = g.Members[k], taps = g.Taps[k] }).ToArray();
-
     object? GameStateFun(string view) => _g switch
     {
         IceG g => new { game = "icecream", sub = "running", endsAt = g.EndsAt, top10 = IceTop(g, true, view == "host" ? 3 : 0), players = g.Pieces.Count, pouring = IcePouring(g), highest = IceHighest(g) },
         CircleG g => new { game = "circle", sub = "running", endsAt = g.EndsAt, top10 = CircleTop(g), best = view == "host" ? CircleBest(g) : new List<object>(), attempts = g.Attempts },
-        DuelG g => new { game = "duel", sub = "running", endsAt = g.EndsAt, pos = g.Pos, teams = DuelTeamsView(g), mvp = DuelMvp(g, 5) },
         _ => GameStateParty(view),
     };
 
@@ -261,11 +207,10 @@ public sealed partial class GameEngine
     {
         IceG g => new { game = "icecream", top10 = IceTop(g, true, 3), players = g.Pieces.Count, pouring = IcePouring(g), highest = IceHighest(g) },
         CircleG g => new { game = "circle", top10 = CircleTop(g), best = CircleBest(g), attempts = g.Attempts },
-        DuelG g => new { game = "duel", pos = g.Pos, taps = g.Taps.ToArray(), mvp = DuelMvp(g, 5) },
         _ => LiveParty(),
     };
 
-    object? SelfFun(string id, PlayerRecord p)
+    object? SelfFun(string id)
     {
         switch (_g)
         {
@@ -285,13 +230,6 @@ public sealed partial class GameEngine
                 return new { game = "circle", best = g.Best.TryGetValue(id, out var b) ? b.Score : (double?)null,
                     last = g.Last.TryGetValue(id, out var l) ? l : (double?)null, tries = g.Tries.GetValueOrDefault(id),
                     rank = has && m.Rank > 0 ? m.Rank : idx >= 0 ? idx + 1 : (int?)null, points = has ? m.Pts : (int?)null };
-            }
-            case DuelG g:
-            {
-                var has = g.Mine.TryGetValue(id, out var m);
-                var team = g.Team.TryGetValue(id, out var t) ? t : DuelTeamOf(p.Tag.TagNo);
-                return new { game = "duel", team, taps = g.Counts.GetValueOrDefault(id),
-                    won = g.Winner is null or -1 ? (bool?)null : g.Winner == team, points = has ? m.Pts : (int?)null };
             }
         }
         return SelfParty(id);

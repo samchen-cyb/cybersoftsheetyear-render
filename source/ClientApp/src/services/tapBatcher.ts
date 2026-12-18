@@ -6,7 +6,7 @@ export type { TapGame };
 export type SendTaps = (game: TapGame, batchSeq: number, delta: number) => Promise<void>;
 
 export class TapBatcher {
-  private pending: Record<TapGame, number> = { race: 0, shear: 0, duel: 0 };
+  private pending: Record<TapGame, number> = { race: 0, shear: 0 };
   private seq = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
   private inFlight = false;
@@ -20,7 +20,7 @@ export class TapBatcher {
 
   async flush() {
     if (this.inFlight) return;
-    const games: TapGame[] = ['race', 'shear', 'duel'];
+    const games: TapGame[] = ['race', 'shear'];
     const work = games.filter(g => this.pending[g] > 0);
     if (work.length === 0) {
       if (this.timer) { clearInterval(this.timer); this.timer = null; }
@@ -43,7 +43,7 @@ export class TapBatcher {
   }
 
   reset() {
-    this.pending = { race: 0, shear: 0, duel: 0 };
+    this.pending = { race: 0, shear: 0 };
   }
 
   dispose() {

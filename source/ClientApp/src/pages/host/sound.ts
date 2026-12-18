@@ -54,7 +54,6 @@ export const sfx = {
   go: () => { tone(523, 0.12, 'square', 0.16); tone(784, 0.25, 'square', 0.16, 0.1); },
   join: () => tone(1200, 0.06, 'triangle', 0.08, 0, 1800),
   snip: () => noise(0.05, 0.12, 4000),
-  howl: () => { if (bus()) duck(0.35, 1.1); tone(300, 0.5, 'sawtooth', 0.12, 0, 720); tone(720, 0.7, 'sawtooth', 0.1, 0.5, 420); },
   warn: () => { tone(440, 0.12, 'triangle', 0.14); tone(440, 0.12, 'triangle', 0.14, 0.18); },
   fanfare: () => { if (bus()) duck(0.3, 0.9); [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.3, 'square', 0.14, i * 0.12)); },
   reveal: () => { tone(392, 0.15, 'square', 0.14); tone(523, 0.3, 'square', 0.14, 0.12); },

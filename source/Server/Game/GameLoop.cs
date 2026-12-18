@@ -36,7 +36,7 @@ public sealed class GameLoop(GameEngine engine, IHubContext<GameHub> hub, StateS
     }
 }
 
-/// <summary>JSON snapshot in App_Data so an IIS recycle or reboot keeps players, scores and winners.</summary>
+/// <summary>JSON snapshot in App_Data so an IIS recycle or reboot keeps players and scores.</summary>
 public sealed class StateStore
 {
     readonly GameEngine _engine;

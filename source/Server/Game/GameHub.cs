@@ -61,9 +61,7 @@ public sealed class GameHub(GameEngine engine, IConfiguration cfg, ILogger<GameH
     }
 
     public CommandResult SubmitCount(int value) { lock (engine.Gate) return engine.SubmitCount(Context.ConnectionId, value); }
-    public CommandResult AnswerQuiz(int index, int choice) { lock (engine.Gate) return engine.AnswerQuiz(Context.ConnectionId, index, choice); }
     public CommandResult SendTaps(string game, long batchSeq, int delta) { lock (engine.Gate) return engine.SendTaps(Context.ConnectionId, game, batchSeq, delta); }
-    public void WolfHold(bool holding, long clientTs) { lock (engine.Gate) engine.WolfHold(Context.ConnectionId, holding); }
     public CommandResult AnswerHerd(int index, int choice) { lock (engine.Gate) return engine.AnswerHerd(Context.ConnectionId, index, choice); }
     public CommandResult SubmitFlash(int round, int ms) { lock (engine.Gate) return engine.SubmitFlash(Context.ConnectionId, round, ms); }
     public CommandResult SubmitIcecream(int piece, int from, int[] beads, int flavor, int status) { lock (engine.Gate) return engine.SubmitIcecream(Context.ConnectionId, piece, from, beads, flavor, status); }

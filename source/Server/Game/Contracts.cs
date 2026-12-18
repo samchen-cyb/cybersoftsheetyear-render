@@ -5,7 +5,7 @@ namespace YearEndRanch.Game;
 public static class Games
 {
     /// <summary>Every game the engine knows, in the order of the default lineup.</summary>
-    public static readonly string[] Order = ["count", "quiz", "herd", "icecream", "flash", "race", "circle", "shear", "duel", "wolf", "lottery"];
+    public static readonly string[] Order = ["count", "herd", "icecream", "flash", "race", "circle", "shear"];
     public static bool IsValid(string? g) => g != null && Array.IndexOf(Order, g) >= 0;
 }
 
@@ -24,14 +24,6 @@ public sealed record PlayerTag(string Id, string Nickname, string EmpNo, int Tag
 /// <summary>Art: the player's work for games that show it on the results screen (circle stroke, ice-cream tower).</summary>
 public sealed record RankRow(int Rank, PlayerTag Player, double Value, string? Detail = null, int[]? Art = null);
 
-public sealed class QuizQuestion
-{
-    public string Id { get; set; } = "";
-    public string Text { get; set; } = "";
-    public string[] Options { get; set; } = ["", "", "", ""];
-    public int Answer { get; set; }
-}
-
 /// <summary>羊群心理學題目：2～4 個選項，沒有標準答案，多數決。</summary>
 public sealed class HerdQuestion
 {
@@ -40,20 +32,9 @@ public sealed class HerdQuestion
     public string[] Options { get; set; } = ["", ""];
 }
 
-public sealed record LotteryWin(PlayerTag Player, string Prize, long At);
-
-public sealed class LotteryConfig
-{
-    public string Prize { get; set; } = "頭獎";
-    public int Draw { get; set; } = 1;
-    public string Pool { get; set; } = "all"; // all | finalists
-    public bool ExcludeWinners { get; set; } = true;
-}
-
 public sealed class GameOptions
 {
     public string RaceMode { get; set; } = "tap"; // tap | shake
-    public int WolfFinalists { get; set; } = 10;
 }
 
 /// <summary>Global phase. Fields that don't apply stay null and are omitted from JSON.</summary>
@@ -88,16 +69,12 @@ public sealed class PlayerRecord
 public sealed class SavedState
 {
     public List<PlayerRecord> Players { get; set; } = [];
-    public List<QuizQuestion> Quiz { get; set; } = [];
     public List<HerdQuestion>? Herd { get; set; }
-    public List<LotteryWin> Winners { get; set; } = [];
-    public List<string> Finalists { get; set; } = [];
     public List<string> Completed { get; set; } = [];   // stage ids
     public List<Stage>? Stages { get; set; }
     public string? Current { get; set; }
     public string RoomCode { get; set; } = "";
     public GameOptions Options { get; set; } = new();
-    public LotteryConfig Lottery { get; set; } = new();
     public int TagSeq { get; set; }
     public Phase Phase { get; set; } = Phase.Lobby();
     public Dictionary<string, int> PrevRanks { get; set; } = [];

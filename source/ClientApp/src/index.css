@@ -125,7 +125,6 @@
 @keyframes breathe { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(1.03); } }
 @keyframes card-in { from { transform: translateY(30px) rotate(-1.5deg); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes flip-digit { 0% { transform: scale(1.35) rotate(-6deg); opacity: 0; } 35% { transform: scale(1) rotate(0); opacity: 1; } 100% { transform: scale(.94); opacity: 1; } }
-@keyframes blink-eye { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(.1); } }
 @keyframes caution-pulse { 0%, 100% { box-shadow: inset 0 0 0 1.2cqh var(--c-caution); } 50% { box-shadow: inset 0 0 0 .4cqh var(--c-caution); } }
 @keyframes beam-sweep { from { transform: rotate(-38deg); } to { transform: rotate(38deg); } }
 @keyframes cage-drop { from { transform: translateY(-110%); } 70% { transform: translateY(4%); } to { transform: translateY(0); } }
@@ -157,13 +156,6 @@
 .tuft { transform-box: view-box; }
 .tuft--gone { animation: tuft-fall .9s var(--ease-paper) forwards; }
 .giant-fleece { animation: card-in .5s var(--ease-pop); }
-
-.wolf-eyes-blink { animation: blink-eye 3.2s infinite; }
-.wolf-zzz { animation: zzz-float 2.4s ease-in-out infinite; }
-@keyframes zzz-float { 0%, 100% { transform: translateY(0); opacity: 1; } 50% { transform: translateY(-8px); opacity: .7; } }
-.wolf-runner .wolf-legs-a path, .wolf-runner .wolf-legs-b path { transform-box: fill-box; transform-origin: 50% 0; }
-.wolf-runner .wolf-legs-a path { animation: leg-swing .16s steps(2) infinite; }
-.wolf-runner .wolf-legs-b path { animation: leg-swing .16s steps(2) infinite reverse; }
 
 /* phones: numbers in JetBrains Mono so counters never jitter */
 .theme-play .num-big { font-family: var(--f-mono); }

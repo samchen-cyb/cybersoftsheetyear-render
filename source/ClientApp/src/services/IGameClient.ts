@@ -1,18 +1,18 @@
 // Contract between the React front end and the game server (SignalR hub /gamehub).
 // The .NET server (Server/Game/Contracts.cs) mirrors these shapes with camelCase JSON.
 
-export type GameId = 'count' | 'quiz' | 'herd' | 'flash' | 'race' | 'shear' | 'wolf' | 'lottery' | 'icecream' | 'circle' | 'duel';
+export type GameId = 'count' | 'herd' | 'flash' | 'race' | 'shear' | 'icecream' | 'circle';
 export type Role = 'host' | 'player' | 'admin';
 export type ConnectionStatus = 'connecting' | 'online' | 'reconnecting' | 'offline';
 export type Unsubscribe = () => void;
 export type TagColor = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 export type Choice = 0 | 1 | 2 | 3;
-export type TapGame = 'race' | 'shear' | 'duel';
+export type TapGame = 'race' | 'shear';
 
 /** Every game the engine knows, in the order of the default lineup. */
-export const GAME_ORDER: GameId[] = ['count', 'quiz', 'herd', 'icecream', 'flash', 'race', 'circle', 'shear', 'duel', 'wolf', 'lottery'];
+export const GAME_ORDER: GameId[] = ['count', 'herd', 'icecream', 'flash', 'race', 'circle', 'shear'];
 
-/** One entry in the evening's lineup. The same game may appear more than once (e.g. three prize draws). */
+/** One entry in the evening's lineup. The same game may appear more than once. */
 export interface Stage { id: string; game: GameId; title?: string }
 export const stageName = (st: Stage) => st.title?.trim() || GAME_NAMES[st.game];
 /** The stage the current phase belongs to, with its 1-based number in the lineup. */
@@ -21,10 +21,6 @@ export function stageOf(s: Pick<Snapshot, 'stages' | 'current'> | null | undefin
   const i = s.stages.findIndex(x => x.id === s.current);
   return i < 0 ? null : { stage: s.stages[i], no: i + 1, name: stageName(s.stages[i]) };
 }
-
-/** Magic-duel teams: odd ear-tag numbers vs even. */
-export const DUEL_TEAMS = ['金羊學院', '藍月學院'] as const;
-export const duelTeamOf = (tagNo: number): 0 | 1 => (tagNo % 2 === 1 ? 0 : 1);
 
 export interface PlayerTag {
   id: string;
@@ -57,17 +53,11 @@ export type Phase =
 // ───────── per-game public state ─────────
 export interface Jump { t: number; speed: 1 | 2 | 3; lane: number }
 export interface RaceLane { player: PlayerTag; progress: number; finished: boolean }
-export interface WolfRunner { player: PlayerTag; position: number }
 
 export type CountState = {
   game: 'count'; sub: 'flock' | 'answer' | 'reveal'; endsAt?: number; answered: number;
   flock?: { startAt: number; jumps: Jump[] }; // host only — players never receive the answer
   actual?: number; top10?: RankRow[];
-};
-export type QuizState = {
-  game: 'quiz'; sub: 'question' | 'reveal'; index: number; total: number; endsAt?: number; timeLimit: number;
-  question?: { text: string; options: [string, string, string, string] }; answered: number;
-  reveal?: { correct: Choice; distribution: [number, number, number, number]; top10: RankRow[] };
 };
 export type RaceState = {
   game: 'race'; sub: 'running'; endsAt: number; goal: number; mode: 'shake' | 'tap';
@@ -75,16 +65,6 @@ export type RaceState = {
 };
 export type ShearState = {
   game: 'shear'; sub: 'running'; endsAt: number; totalSnips: number; woolPerSheep: number; top10: RankRow[];
-};
-export type WolfState = {
-  game: 'wolf'; sub: 'green' | 'yellow' | 'red'; lightEndsAt: number; round: number;
-  alive: number; participants: number; finalistsTarget: number; caught: PlayerTag[]; front: WolfRunner[];
-};
-export type LotteryState = {
-  game: 'lottery'; sub: 'pen' | 'drawing' | 'winner'; prize: string; draw: number;
-  pool: 'all' | 'finalists'; excludeWinners: boolean; poolSize: number;
-  penPlayers?: PlayerTag[]; // host only
-  winners?: PlayerTag[]; revealAt?: number;
 };
 /** 擠冰淇淋: each player pipes ice creams (several per round); the best finished one counts.
  *  Live rows show a piece still being piped too (detail 擠製中); value is the height in cm. */
@@ -106,11 +86,7 @@ export interface CircleBest { player: PlayerTag; score: number; points: number[]
 export type CircleState = {
   game: 'circle'; sub: 'running'; endsAt: number; top10: RankRow[]; best: CircleBest[]; attempts: number;
 };
-export interface DuelTeam { name: string; members: number; taps: number }
-export type DuelState = {
-  game: 'duel'; sub: 'running'; endsAt: number; pos: number; teams: [DuelTeam, DuelTeam]; mvp: RankRow[];
-};
-export type GameState = CountState | QuizState | HerdState | FlashState | RaceState | ShearState | WolfState | LotteryState | IcecreamState | CircleState | DuelState;
+export type GameState = CountState | HerdState | FlashState | RaceState | ShearState | IcecreamState | CircleState;
 
 export interface Snapshot {
   seq: number;
@@ -125,62 +101,50 @@ export interface Snapshot {
   current?: string;
   /** stage ids already played */
   completed: string[];
-  options: { raceMode: 'shake' | 'tap'; wolfFinalists: number };
+  options: { raceMode: 'shake' | 'tap' };
   /** host only, lobby only: the 50 most recent arrivals for the sheep wall */
   lobby?: PlayerTag[];
 }
 
 export type SelfGame =
   | { game: 'count'; submitted?: number; roundRank?: number; points?: number }
-  | { game: 'quiz'; index: number; choice?: Choice; correct?: boolean; points?: number; quizTotal: number }
   | { game: 'race'; progress: number; rank?: number; points?: number }
   | { game: 'shear'; snips: number; rank?: number; points?: number }
-  | { game: 'wolf'; participant: boolean; alive: boolean; position: number; caughtReason?: 'moved-on-red' | 'idle' | 'cut'; points?: number }
-  | { game: 'lottery'; inPool: boolean; won?: { prize: string } }
   /** piece: the number of the latest ice cream the server has; best/bestArt: the best finished one */
   | { game: 'icecream'; piece: number; best?: number; bestArt?: number[]; rank?: number; points?: number }
   | { game: 'herd'; index: number; choice?: number; inHerd?: boolean; points?: number; herdTotal: number }
-  /** times[r]: 0 = no tap yet, -1 = false start, otherwise reaction time in ms */
+  /** times[r]: 0 = no tap yet, -1 = false start, otherwise reaction time in ms. The existing avg field carries the fastest score in ms. */
   | { game: 'flash'; round: number; times: number[]; avg?: number; rank?: number; points?: number }
-  | { game: 'circle'; best?: number; last?: number; tries: number; rank?: number; points?: number }
-  | { game: 'duel'; team: 0 | 1; taps: number; won?: boolean; points?: number };
+  | { game: 'circle'; best?: number; last?: number; tries: number; rank?: number; points?: number };
 
 export interface PlayerSelf {
   player: PlayerTag;
   totalScore: number;
   rank: number;
   totalPlayers: number;
-  finalist: boolean;
   game?: SelfGame;
 }
 
 // ───────── high-frequency patches ─────────
 export type LivePatch =
-  | { game: 'count' | 'quiz' | 'herd'; answered: number; online: number }
+  | { game: 'count' | 'herd'; answered: number; online: number }
   | { game: 'flash'; reacted: number; fouls: number }
   | { game: 'race'; lanes: RaceLane[]; finishers: number; participants: number }
   | { game: 'shear'; totalSnips: number; top10: RankRow[] }
-  | { game: 'wolf'; alive: number; front: WolfRunner[] }
   | { game: 'icecream'; top10: RankRow[]; players: number; pouring: number; highest: number }
-  | { game: 'circle'; top10: RankRow[]; best: CircleBest[]; attempts: number }
-  | { game: 'duel'; pos: number; taps: [number, number]; mvp: RankRow[] };
+  | { game: 'circle'; top10: RankRow[]; best: CircleBest[]; attempts: number };
 
 // ───────── admin ─────────
-export interface QuizQuestion { id: string; text: string; options: [string, string, string, string]; answer: Choice }
 /** Herd question: 2–4 options, no right answer — the majority wins. */
 export interface HerdQuestion { id: string; text: string; options: string[] }
-export interface AdminPlayerRow { player: PlayerTag; totalScore: number; rank: number; online: boolean; finalist: boolean }
-export interface LotteryWin { player: PlayerTag; prize: string; at: number }
+export interface AdminPlayerRow { player: PlayerTag; totalScore: number; rank: number; online: boolean }
 export interface AdminState {
   players: AdminPlayerRow[];
-  quiz: QuizQuestion[];
   herd: HerdQuestion[];
-  winners: LotteryWin[];
-  lottery: { prize: string; draw: number; pool: 'all' | 'finalists'; excludeWinners: boolean };
 }
 
 export type AdminCommand =
-  | { type: 'selectStage'; id: string; options?: { raceMode?: 'shake' | 'tap'; wolfFinalists?: number } }
+  | { type: 'selectStage'; id: string; options?: { raceMode?: 'shake' | 'tap' } }
   | { type: 'stageAdd'; game: GameId; title?: string; after?: string }
   | { type: 'stageUpdate'; id: string; title?: string }
   | { type: 'stageDelete'; id: string }
@@ -194,16 +158,10 @@ export type AdminCommand =
   | { type: 'backToLobby' }
   | { type: 'skipGame'; confirmToken: string }
   | { type: 'forceReset'; scope: 'round' | 'all'; confirmToken: string }
-  | { type: 'quizUpsert'; question: QuizQuestion }
-  | { type: 'quizDelete'; id: string }
-  | { type: 'quizReorder'; ids: string[] }
-  | { type: 'quizRestoreDefaults' }
   | { type: 'herdUpsert'; question: HerdQuestion }
   | { type: 'herdDelete'; id: string }
   | { type: 'herdReorder'; ids: string[] }
   | { type: 'herdRestoreDefaults' }
-  | { type: 'lotteryConfig'; prize: string; draw: number; pool: 'all' | 'finalists'; excludeWinners: boolean }
-  | { type: 'lotteryDraw' }
   | { type: 'playerRemove'; id: string };
 
 export type CommandResult = { ok: true } | { ok: false; error: string };
@@ -215,7 +173,6 @@ export interface ServerEvents {
   Live: LivePatch;
   Self: PlayerSelf;
   PlayersJoined: PlayerTag[];
-  WolfCaught: PlayerTag[];
   AdminState: AdminState;
   Kicked: { reason: 'unbound' | 'reset' };
 }
@@ -239,7 +196,6 @@ export interface IGameClient {
   register(empNo: string, nickname: string): Promise<RegisterResult>;
   resume(token: string): Promise<ResumeResult>;
   submitCount(value: number): Promise<CommandResult>;
-  answerQuiz(index: number, choice: Choice): Promise<CommandResult>;
   /** Accumulates locally; a batcher flushes deltas every ~175 ms. */
   tap(game: TapGame, n?: number): void;
   answerHerd(index: number, choice: number): Promise<CommandResult>;
@@ -250,8 +206,6 @@ export interface IGameClient {
   submitIcecream(piece: number, from: number, beads: number[], flavor: number, status: 0 | 1 | 2): Promise<CommandResult>;
   /** Circle: one stroke resampled to 64 points, flattened [x0, y0, x1, y1, …] on a 0–1000 grid. */
   submitCircle(points: number[]): Promise<CommandResult>;
-  /** Sent only when the value changes. */
-  setWolfHold(holding: boolean): void;
 
   // admin
   adminLogin(pin: string): Promise<AdminLoginResult>;
@@ -264,11 +218,9 @@ export const HubMethods = {
   Register: 'Register',
   Resume: 'Resume',
   SubmitCount: 'SubmitCount',
-  AnswerQuiz: 'AnswerQuiz',
   AnswerHerd: 'AnswerHerd',
   SubmitFlash: 'SubmitFlash',
   SendTaps: 'SendTaps',
-  WolfHold: 'WolfHold',
   SubmitIcecream: 'SubmitIcecream',
   SubmitCircle: 'SubmitCircle',
   AdminLogin: 'AdminLogin',
@@ -277,16 +229,12 @@ export const HubMethods = {
 
 export const GAME_NAMES: Record<GameId, string> = {
   count: '數羊大挑戰',
-  quiz: '羊來運轉快問快答',
   herd: '羊群心理學',
   flash: '閃電羊反應力',
   race: '羊羊得意賽跑',
   shear: '剪羊毛',
-  wolf: '狼來了',
-  lottery: '羊圈抽獎',
   icecream: '擠冰淇淋大賽',
   circle: '一筆畫圓圈',
-  duel: '魔杖對決',
 };
 
 /** Is a practice run (or its results) on screen? */

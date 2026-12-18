@@ -8,14 +8,14 @@ import { getAudio, onAudioReady, type AudioGraph } from './audio';
 
 export const SCENES = [
   'lobby', 'rules', 'count', 'think', 'race', 'shear',
-  'wolfGreen', 'wolfYellow', 'wolfRed', 'pen', 'drumroll', 'celebrate',
+  'wolfGreen', 'celebrate',
 ] as const;
 export type Scene = typeof SCENES[number];
 
 export const SCENE_NAMES: Record<Scene, string> = {
-  lobby: '進場大廳', rules: '規則說明', count: '數羊（羊群跳欄）', think: '作答思考（猜數量／問答）',
-  race: '羊羊賽跑', shear: '剪羊毛', wolfGreen: '大野狼：綠燈', wolfYellow: '大野狼：黃燈',
-  wolfRed: '大野狼：紅燈', pen: '抽獎：羊圈', drumroll: '抽獎：抽出中', celebrate: '揭曉／頒獎／排行榜',
+  lobby: '進場大廳', rules: '規則說明', count: '數羊（羊群跳欄）', think: '作答思考（猜數量／羊群心理學）',
+  race: '羊羊賽跑', shear: '剪羊毛', wolfGreen: '閃電羊反應力',
+  celebrate: '揭曉／頒獎／排行榜',
 };
 
 /** Which music the current game state calls for. null = silence (the countdown beeps alone). */
@@ -32,16 +32,12 @@ export function sceneFor(s: Snapshot | null): Scene | null {
       if (!g) return null;
       switch (g.game) {
         case 'count': return g.sub === 'flock' ? 'count' : g.sub === 'answer' ? 'think' : 'celebrate';
-        case 'quiz': return g.sub === 'question' ? 'think' : 'celebrate';
         case 'herd': return g.sub === 'question' ? 'think' : 'celebrate';
         case 'flash': return 'wolfGreen';
         case 'race': return 'race';
         case 'shear': return 'shear';
-        case 'wolf': return g.sub === 'green' ? 'wolfGreen' : g.sub === 'yellow' ? 'wolfYellow' : 'wolfRed';
-        case 'lottery': return g.sub === 'pen' ? 'pen' : g.sub === 'drawing' ? 'drumroll' : 'celebrate';
         case 'icecream': return 'count';
         case 'circle': return 'think';
-        case 'duel': return 'race';
       }
     }
   }
@@ -170,7 +166,7 @@ const TRACKS: Record<Scene, Track> = {
       { inst: 'clap', res: 16, gain: 0.6, seq: '................|............x...' },
     ],
   },
-  // Cartoon tip-toe in C major: the wolf is looking away, sneak forward.
+  // Cartoon tip-toe in C major: waiting for the green light.
   wolfGreen: {
     bpm: 104,
     voices: [
@@ -184,51 +180,6 @@ const TRACKS: Record<Scene, Track> = {
       { inst: 'kick', res: 16, gain: 0.7, seq: 'x.......x.......' },
       { inst: 'wood', res: 16, gain: 0.6, seq: '....o.......o...' },
       { inst: 'hat', res: 16, gain: 0.6, seq: '..o...o...o...o.' },
-    ],
-  },
-  // Faster, giggly major trill: the wolf is about to turn round.
-  wolfYellow: {
-    bpm: 140,
-    voices: [
-      { inst: 'pluck', res: 16, gain: 0.7, seq: `
-        G5 A5 G5 A5 G5 A5 G5 A5 G5 A5 G5 A5 G5 A5 G5 A5 | A5 B5 A5 B5 A5 B5 A5 B5 A5 B5 A5 B5 A5 B5 A5 B5` },
-      { inst: 'pad', res: 1, gain: 0.7, seq: 'C4+E4+G4 | D4+F#4+A4' },
-      { inst: 'bass', res: 8, seq: 'C3 C3 C3 C3 C3 C3 C3 C3 | D3 D3 D3 D3 D3 D3 D3 D3' },
-      { inst: 'kick', res: 16, seq: 'x...x...x...x...' },
-      { inst: 'snare', res: 16, gain: 0.5, seq: 'o.o.o.o.o.o.o.o.' },
-    ],
-  },
-  // Red light: a hushed music box and a soft clock. Freeze, but smile.
-  wolfRed: {
-    bpm: 88,
-    voices: [
-      { inst: 'bell', res: 8, gain: 1.1, seq: 'E6 . C6 . G5 . C6 . | D6 . B5 . G5 . . .' },
-      { inst: 'wood', res: 16, gain: 0.5, seq: 'x.......o.......' },
-      { inst: 'pad', res: 1, gain: 0.6, seq: 'C4+E4+G4 | G3+B3+D4' },
-      { inst: 'bass', res: 4, gain: 0.6, seq: 'C3 - - - | G2 - - -' },
-    ],
-  },
-  // Dreamy major-7th music box while the flock wanders the lottery pen.
-  pen: {
-    bpm: 100,
-    voices: [
-      { inst: 'bell', res: 8, gain: 0.8, seq: arp(['C5+E5+G5+B5', 'F4+A4+C5+E5', 'D5+F5+A5+C6', 'G4+B4+D5+F5'],
-        [0, 2, 1, 3, 2, 1, 3, 2]) },
-      { inst: 'pad', res: 1, gain: 0.7, seq: 'C4+E4+G4 | F3+A3+C4 | D4+F4+A4 | G3+B3+D4' },
-      { inst: 'bass', res: 4, gain: 0.8, seq: 'C3 - G2 - | F2 - C3 - | D3 - A2 - | G2 - D3 -' },
-      { inst: 'kick', res: 16, gain: 0.5, seq: 'x.......x.......' },
-      { inst: 'hat', res: 16, gain: 0.5, seq: '..o...o...o...o.' },
-    ],
-  },
-  // Snare roll that swells for four bars under a horn climbing step by step.
-  drumroll: {
-    bpm: 240,
-    voices: [
-      { inst: 'snare', res: 16, seq: `
-        4343434343434343 | 5454545454545454 | 6565656565656565 | 8787878787879999` },
-      { inst: 'heart', res: 16, seq: 'X...............|................' },
-      { inst: 'lead', res: 1, gain: 0.8, seq: 'G4 | A4 | B4 | D5' },
-      { inst: 'pad', res: 1, gain: 0.7, seq: 'G3+B3+D4 - - -' },
     ],
   },
   // Bright fanfare for reveals, results and the winners.
