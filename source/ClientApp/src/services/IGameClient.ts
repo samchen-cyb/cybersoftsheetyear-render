@@ -1,7 +1,7 @@
 // Contract between the React front end and the game server (SignalR hub /gamehub).
 // The .NET server (Server/Game/Contracts.cs) mirrors these shapes with camelCase JSON.
 
-export type GameId = 'count' | 'quiz' | 'race' | 'shear' | 'wolf' | 'lottery' | 'icecream' | 'circle' | 'duel';
+export type GameId = 'count' | 'quiz' | 'herd' | 'flash' | 'race' | 'shear' | 'wolf' | 'lottery' | 'icecream' | 'circle' | 'duel';
 export type Role = 'host' | 'player' | 'admin';
 export type ConnectionStatus = 'connecting' | 'online' | 'reconnecting' | 'offline';
 export type Unsubscribe = () => void;
@@ -10,7 +10,7 @@ export type Choice = 0 | 1 | 2 | 3;
 export type TapGame = 'race' | 'shear' | 'duel';
 
 /** Every game the engine knows, in the order of the default lineup. */
-export const GAME_ORDER: GameId[] = ['count', 'quiz', 'icecream', 'race', 'circle', 'shear', 'duel', 'wolf', 'lottery'];
+export const GAME_ORDER: GameId[] = ['count', 'quiz', 'herd', 'icecream', 'flash', 'race', 'circle', 'shear', 'duel', 'wolf', 'lottery'];
 
 /** One entry in the evening's lineup. The same game may appear more than once (e.g. three prize draws). */
 export interface Stage { id: string; game: GameId; title?: string }
@@ -39,6 +39,9 @@ export interface RankRow {
   player: PlayerTag;
   value: number;
   detail?: string;
+  /** the player's work, for games that show it on the results screen:
+   *  circle = the stroke [x0, y0, x1, y1, …] on a 0–1000 grid; icecream = the tower (see ICE_*) */
+  art?: number[];
 }
 
 // ───────── global phase machine ─────────
@@ -82,8 +85,21 @@ export type LotteryState = {
   penPlayers?: PlayerTag[]; // host only
   winners?: PlayerTag[]; revealAt?: number;
 };
+/** Ice-cream tower: art[i] is scoop i's sideways offset from the one below (scoop 0: from the cone),
+ *  in hundredths of a scoop width. A scoop slides off when the scoops above a level lean past its edge. */
 export type IcecreamState = {
-  game: 'icecream'; sub: 'running'; endsAt: number; target: number; top10: RankRow[]; players: number; done: number;
+  game: 'icecream'; sub: 'running'; endsAt: number; top10: RankRow[]; players: number; highest: number;
+};
+export type HerdState = {
+  game: 'herd'; sub: 'question' | 'reveal'; index: number; total: number; endsAt?: number; timeLimit: number;
+  question?: { text: string; options: string[] }; answered: number;
+  /** distribution[i] = how many picked option i; majority = the option(s) with the most votes */
+  reveal?: { distribution: number[]; majority: number[]; top10: RankRow[] };
+};
+/** Flash sheep: wait (red, the server keeps the go time secret) → go (green) → between (round results). */
+export type FlashState = {
+  game: 'flash'; sub: 'wait' | 'go' | 'between'; round: number; total: number; endsAt?: number;
+  reacted: number; fouls: number; roundTop?: RankRow[]; top10: RankRow[];
 };
 export interface CircleBest { player: PlayerTag; score: number; points: number[] }
 export type CircleState = {
@@ -93,7 +109,7 @@ export interface DuelTeam { name: string; members: number; taps: number }
 export type DuelState = {
   game: 'duel'; sub: 'running'; endsAt: number; pos: number; teams: [DuelTeam, DuelTeam]; mvp: RankRow[];
 };
-export type GameState = CountState | QuizState | RaceState | ShearState | WolfState | LotteryState | IcecreamState | CircleState | DuelState;
+export type GameState = CountState | QuizState | HerdState | FlashState | RaceState | ShearState | WolfState | LotteryState | IcecreamState | CircleState | DuelState;
 
 export interface Snapshot {
   seq: number;
@@ -120,7 +136,10 @@ export type SelfGame =
   | { game: 'shear'; snips: number; rank?: number; points?: number }
   | { game: 'wolf'; participant: boolean; alive: boolean; position: number; caughtReason?: 'moved-on-red' | 'idle' | 'cut'; points?: number }
   | { game: 'lottery'; inPool: boolean; won?: { prize: string } }
-  | { game: 'icecream'; amount: number; done: boolean; bust: boolean; rank?: number; points?: number }
+  | { game: 'icecream'; height: number; stack: number[]; rank?: number; points?: number }
+  | { game: 'herd'; index: number; choice?: number; inHerd?: boolean; points?: number; herdTotal: number }
+  /** times[r]: 0 = no tap yet, -1 = false start, otherwise reaction time in ms */
+  | { game: 'flash'; round: number; times: number[]; avg?: number; rank?: number; points?: number }
   | { game: 'circle'; best?: number; last?: number; tries: number; rank?: number; points?: number }
   | { game: 'duel'; team: 0 | 1; taps: number; won?: boolean; points?: number };
 
@@ -135,21 +154,25 @@ export interface PlayerSelf {
 
 // ───────── high-frequency patches ─────────
 export type LivePatch =
-  | { game: 'count' | 'quiz'; answered: number; online: number }
+  | { game: 'count' | 'quiz' | 'herd'; answered: number; online: number }
+  | { game: 'flash'; reacted: number; fouls: number }
   | { game: 'race'; lanes: RaceLane[]; finishers: number; participants: number }
   | { game: 'shear'; totalSnips: number; top10: RankRow[] }
   | { game: 'wolf'; alive: number; front: WolfRunner[] }
-  | { game: 'icecream'; top10: RankRow[]; players: number; done: number }
+  | { game: 'icecream'; top10: RankRow[]; players: number; highest: number }
   | { game: 'circle'; top10: RankRow[]; best: CircleBest[]; attempts: number }
   | { game: 'duel'; pos: number; taps: [number, number]; mvp: RankRow[] };
 
 // ───────── admin ─────────
 export interface QuizQuestion { id: string; text: string; options: [string, string, string, string]; answer: Choice }
+/** Herd question: 2–4 options, no right answer — the majority wins. */
+export interface HerdQuestion { id: string; text: string; options: string[] }
 export interface AdminPlayerRow { player: PlayerTag; totalScore: number; rank: number; online: boolean; finalist: boolean }
 export interface LotteryWin { player: PlayerTag; prize: string; at: number }
 export interface AdminState {
   players: AdminPlayerRow[];
   quiz: QuizQuestion[];
+  herd: HerdQuestion[];
   winners: LotteryWin[];
   lottery: { prize: string; draw: number; pool: 'all' | 'finalists'; excludeWinners: boolean };
 }
@@ -172,6 +195,10 @@ export type AdminCommand =
   | { type: 'quizDelete'; id: string }
   | { type: 'quizReorder'; ids: string[] }
   | { type: 'quizRestoreDefaults' }
+  | { type: 'herdUpsert'; question: HerdQuestion }
+  | { type: 'herdDelete'; id: string }
+  | { type: 'herdReorder'; ids: string[] }
+  | { type: 'herdRestoreDefaults' }
   | { type: 'lotteryConfig'; prize: string; draw: number; pool: 'all' | 'finalists'; excludeWinners: boolean }
   | { type: 'lotteryDraw' }
   | { type: 'playerRemove'; id: string };
@@ -212,8 +239,11 @@ export interface IGameClient {
   answerQuiz(index: number, choice: Choice): Promise<CommandResult>;
   /** Accumulates locally; a batcher flushes deltas every ~175 ms. */
   tap(game: TapGame, n?: number): void;
-  /** Ice cream: how full the cone is (0–130 %), sent on every release; done locks it in. */
-  submitIcecream(amount: number, done: boolean): Promise<CommandResult>;
+  answerHerd(index: number, choice: number): Promise<CommandResult>;
+  /** Flash: reaction time in ms for this round, or -1 for a tap before the light turned green. */
+  submitFlash(round: number, ms: number): Promise<CommandResult>;
+  /** Ice cream: the whole tower (offsets, see IcecreamState), sent after every landing or topple. */
+  submitIcecream(stack: number[]): Promise<CommandResult>;
   /** Circle: one stroke resampled to 64 points, flattened [x0, y0, x1, y1, …] on a 0–1000 grid. */
   submitCircle(points: number[]): Promise<CommandResult>;
   /** Sent only when the value changes. */
@@ -231,6 +261,8 @@ export const HubMethods = {
   Resume: 'Resume',
   SubmitCount: 'SubmitCount',
   AnswerQuiz: 'AnswerQuiz',
+  AnswerHerd: 'AnswerHerd',
+  SubmitFlash: 'SubmitFlash',
   SendTaps: 'SendTaps',
   WolfHold: 'WolfHold',
   SubmitIcecream: 'SubmitIcecream',
@@ -242,11 +274,44 @@ export const HubMethods = {
 export const GAME_NAMES: Record<GameId, string> = {
   count: '數羊大挑戰',
   quiz: '羊來運轉快問快答',
+  herd: '羊群心理學',
+  flash: '閃電羊反應力',
   race: '羊羊得意賽跑',
   shear: '剪羊毛',
   wolf: '狼來了',
   lottery: '羊圈抽獎',
-  icecream: '擠冰淇淋大賽',
+  icecream: '冰淇淋疊疊樂',
   circle: '一筆畫圓圈',
   duel: '魔杖對決',
 };
+
+// ───────── ice-cream tower rules (Server/Game/GameEngine.Fun.cs mirrors these) ─────────
+/** Offsets are in hundredths of a scoop width; a scoop must land within this of the one below. */
+export const ICE_CATCH = 70;
+/** The cone's rim: half-width the first scoop can rest on. */
+export const ICE_RIM = 55;
+/** Scoops can't arrive faster than one per this many ms (anti-cheat cap on tower height). */
+export const ICE_MIN_GAP_MS = 550;
+export const ICE_MAX_SCOOPS = 80;
+
+/**
+ * Index of the first scoop that slides off, or -1 when the tower stands.
+ * Level k holds when the centre of mass of everything above it stays over its own width (±50),
+ * the cone rim holds when the whole tower's centre stays within ±ICE_RIM.
+ */
+export function iceTopple(offs: number[]): number {
+  const n = offs.length;
+  const x: number[] = [];
+  let acc = 0;
+  for (const d of offs) { acc += d; x.push(acc); }
+  // suffix sums of x so the centre of mass of scoops k..n-1 is O(1)
+  const suf = new Array<number>(n + 1).fill(0);
+  for (let i = n - 1; i >= 0; i--) suf[i] = suf[i + 1] + x[i];
+  for (let k = 0; k < n; k++) {
+    const com = suf[k] / (n - k);
+    const support = k === 0 ? 0 : x[k - 1];
+    const half = k === 0 ? ICE_RIM : 50;
+    if (Math.abs(com - support) > half) return k;
+  }
+  return -1;
+}

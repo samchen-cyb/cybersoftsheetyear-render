@@ -6,7 +6,7 @@ import { EarTag, QuizShape } from '../../components/svg/Props';
 import { adminPin } from '../../lib/storage';
 import {
   CONFIRM_TOKEN, GAME_NAMES, GAME_ORDER, stageName, stageOf,
-  type AdminCommand, type Choice, type GameId, type QuizQuestion, type Snapshot, type Stage,
+  type AdminCommand, type Choice, type GameId, type HerdQuestion, type QuizQuestion, type Snapshot, type Stage,
 } from '../../services/IGameClient';
 
 export default function AdminPage() {
@@ -99,6 +99,8 @@ function nextAction(s: Snapshot): { label: string; disabled?: boolean } {
       if (!g) return { label: '…', disabled: true };
       if (g.game === 'count') return { label: g.sub === 'flock' ? '跳到作答' : g.sub === 'answer' ? '公布答案' : '顯示本局 Top 10' };
       if (g.game === 'quiz') return { label: g.sub === 'question' ? '公布答案' : g.index + 1 < g.total ? `下一題（${g.index + 2}/${g.total}）` : '顯示本局 Top 10' };
+      if (g.game === 'herd') return { label: g.sub === 'question' ? '公布結果' : g.index + 1 < g.total ? `下一題（${g.index + 2}/${g.total}）` : '顯示本局 Top 10' };
+      if (g.game === 'flash') return { label: `提前結束（目前第 ${g.round}/${g.total} 輪），顯示 Top 10` };
       if (g.game === 'lottery') return g.sub === 'drawing' ? { label: '抽獎中…', disabled: true } : { label: g.sub === 'pen' ? '抽獎' : '再抽一輪' };
       return { label: '結束本局，顯示 Top 10' };
   }
@@ -120,7 +122,7 @@ const PHASE_LABEL: Record<Snapshot['phase']['kind'], string> = {
 function Console() {
   const { snapshot, status } = useGame();
   const { run, toast } = useCommand();
-  const [tab, setTab] = useState<'live' | 'stages' | 'quiz' | 'lottery'>('live');
+  const [tab, setTab] = useState<'live' | 'stages' | 'quiz' | 'herd' | 'lottery'>('live');
   if (!snapshot) return <p className="p-8">載入中…</p>;
   const p = snapshot.phase;
   const st = stageOf(snapshot);
@@ -141,7 +143,7 @@ function Console() {
           </ToyButton>
         </div>
         <nav className="mx-auto mt-2 flex max-w-[1400px] gap-2" role="tablist">
-          {([['live', '現場主控台'], ['stages', '關卡編排'], ['quiz', '快問快答題庫管理'], ['lottery', '抽獎與中獎紀錄']] as const).map(([k, l]) => (
+          {([['live', '現場主控台'], ['stages', '關卡編排'], ['quiz', '快問快答題庫管理'], ['herd', '羊群心理學題庫'], ['lottery', '抽獎與中獎紀錄']] as const).map(([k, l]) => (
             <ToyButton key={k} role="tab" aria-selected={tab === k} tone={tab === k ? 'gold' : 'paper'} className="px-5" onClick={() => setTab(k)}>{l}</ToyButton>
           ))}
         </nav>
@@ -151,6 +153,7 @@ function Console() {
         {tab === 'live' && <LiveDesk snapshot={snapshot} run={run} />}
         {tab === 'stages' && <StageEditor snapshot={snapshot} run={run} />}
         {tab === 'quiz' && <QuizTab run={run} locked={snapshot.game?.game === 'quiz'} />}
+        {tab === 'herd' && <HerdTab run={run} locked={snapshot.game?.game === 'herd' && snapshot.phase.kind === 'playing'} />}
         {tab === 'lottery' && <LotteryPanel snapshot={snapshot} run={run} />}
       </div>
 
@@ -318,7 +321,7 @@ function StageEditor({ snapshot, run }: { snapshot: Snapshot; run: Run }) {
           onClick={async () => { if (await run({ type: 'stageAdd', game, title: title.trim() || undefined }, `已加入 ${title.trim() || GAME_NAMES[game]}`)) setTitle(''); }}>
           <Plus className="size-5" strokeWidth={3} />加到最後
         </ToyButton>
-        <p className="text-sm text-on-soft">分數照常累計。同一份快問快答題庫會在每個快問快答關卡使用；抽獎的獎項與人數在「抽獎與中獎紀錄」設定。</p>
+        <p className="text-sm text-on-soft">分數照常累計。同一份快問快答題庫會在每個快問快答關卡使用，羊群心理學也一樣；抽獎的獎項與人數在「抽獎與中獎紀錄」設定。</p>
       </PaperCard>
     </div>
   );
@@ -381,7 +384,13 @@ function LiveStats({ snapshot }: { snapshot: Snapshot }) {
       );
       break;
     }
-    case 'icecream': body = <>{big(`${g.target}%`, '目標線')}{big(live?.game === 'icecream' ? live.players : g.players, '已出手')}{big(live?.game === 'icecream' ? live.done : g.done, '已交出')}</>; break;
+    case 'icecream': body = <>{big(live?.game === 'icecream' ? live.players : g.players, '已出手')}{big(`${live?.game === 'icecream' ? live.highest : g.highest} 球`, '目前最高')}</>; break;
+    case 'herd': body = <>{big(live?.game === 'herd' ? live.answered : g.answered, '已作答')}<span className="text-lg font-black">第 {g.index + 1}/{g.total} 題，{g.sub === 'question' ? '作答中' : '已公布'}</span></>; break;
+    case 'flash': {
+      const reacted = live?.game === 'flash' ? live.reacted : g.reacted, fouls = live?.game === 'flash' ? live.fouls : g.fouls;
+      body = <>{big(`${g.round}/${g.total}`, '輪')}<span className="text-2xl font-black" style={{ color: g.sub === 'go' ? '#3DDC84' : g.sub === 'wait' ? '#E63946' : undefined }}>{g.sub === 'wait' ? '紅燈等待中' : g.sub === 'go' ? '綠燈！' : '本輪結果'}</span>{big(reacted, '本輪已按')}{big(fouls, '本輪犯規')}</>;
+      break;
+    }
     case 'circle': body = <>{big(live?.game === 'circle' ? live.attempts : g.attempts, '全場已畫')}{big((live?.game === 'circle' ? live.top10 : g.top10)[0]?.value.toFixed(1) ?? '–', '目前最高分')}</>; break;
     case 'duel': {
       const pos = live?.game === 'duel' ? live.pos : g.pos;
@@ -526,6 +535,81 @@ function QuizEditor({ quiz, run, locked }: { quiz: QuizQuestion[]; run: Run; loc
     </div>
   );
 }
+
+// ───────────────────────────── herd editor ─────────────────────────────
+function HerdTab({ run, locked }: { run: Run; locked: boolean }) {
+  const { admin } = useGame();
+  return admin ? <HerdEditor herd={admin.herd} run={run} locked={locked} /> : null;
+}
+
+function HerdEditor({ herd, run, locked }: { herd: HerdQuestion[]; run: Run; locked: boolean }) {
+  const [sel, setSel] = useState<string | null>(herd[0]?.id ?? null);
+  const [draft, setDraft] = useState<HerdQuestion | null>(null);
+  const current = herd.find(q => q.id === sel) ?? null;
+  useEffect(() => { setDraft(current ? { ...current, options: padOpts(current.options) } : null); }, [sel, current?.text, current?.options.join('|')]);
+  const blank = (): HerdQuestion => ({ id: 'n' + Date.now().toString(36), text: '', options: ['', '', '', ''] });
+  const move = (i: number, d: -1 | 1) => {
+    const ids = herd.map(x => x.id);
+    [ids[i], ids[i + d]] = [ids[i + d], ids[i]];
+    void run({ type: 'herdReorder', ids }, '已調整順序');
+  };
+  const filled = draft ? draft.options.filter(o => o.trim()).length : 0;
+  return (
+    <div className="grid gap-4 lg:grid-cols-[1fr_1.2fr]">
+      <PaperCard className="p-4">
+        <div className="mb-3 flex flex-wrap items-center gap-3">
+          <h2 className="font-black">羊群題目（<span className="num-tab">{herd.length}</span>）</h2>
+          {locked && <span className="rounded-full px-3 py-1 font-black" style={{ background: 'var(--seal)', color: 'var(--c-paper)' }}>羊群心理學進行中，暫停編輯</span>}
+          <ToyButton className="ml-auto flex items-center gap-1 px-4" disabled={locked} onClick={() => { setSel(null); setDraft(blank()); }}>
+            <Plus className="size-4" strokeWidth={3} />新增
+          </ToyButton>
+          <ArmButton label="還原預設 5 題" onConfirm={() => void run({ type: 'herdRestoreDefaults' }, '已還原預設題庫')} />
+        </div>
+        <p className="mb-3 text-on-soft">沒有標準答案：大家選你覺得最多人會選的，選到最多人那一個的得 20 分。</p>
+        <ol className="flex flex-col gap-2">
+          {herd.map((q, i) => (
+            <li key={q.id} className="flex min-h-12 cursor-pointer items-center gap-2 rounded-[10px] border-2 px-3 py-1"
+              style={{ borderColor: sel === q.id ? 'var(--foil)' : 'var(--line)', background: sel === q.id ? 'rgba(212,175,55,.14)' : 'transparent' }} onClick={() => setSel(q.id)}>
+              <span className="num-tab w-6">{i + 1}</span>
+              <span className="min-w-0 flex-1 truncate">{q.text}</span>
+              <span className="text-sm text-on-soft">{q.options.length} 選項</span>
+              <ToyButton className="grid size-11 place-items-center px-0" aria-label="上移" disabled={locked || i === 0} onClick={e => { e.stopPropagation(); move(i, -1); }}><ArrowUp className="size-4" strokeWidth={3} /></ToyButton>
+              <ToyButton className="grid size-11 place-items-center px-0" aria-label="下移" disabled={locked || i === herd.length - 1} onClick={e => { e.stopPropagation(); move(i, 1); }}><ArrowDown className="size-4" strokeWidth={3} /></ToyButton>
+            </li>
+          ))}
+        </ol>
+      </PaperCard>
+      {draft && (
+        <PaperCard className="flex flex-col gap-3 p-4">
+          <h2 className="font-black">{herd.some(q => q.id === draft.id) ? '編輯題目' : '新題目'}</h2>
+          <label className="flex flex-col gap-1">題目
+            <textarea value={draft.text} rows={2} disabled={locked} maxLength={120} onChange={e => setDraft({ ...draft, text: e.target.value })} className="px-3 py-2" />
+          </label>
+          <p className="text-sm text-on-soft">選項填 2～4 個，空白的選項不會出現。</p>
+          {draft.options.map((o, i) => (
+            <div key={i} className="flex items-center gap-2">
+              <QuizShape kind={i as Choice} className="size-9 shrink-0" />
+              <input value={o} disabled={locked} maxLength={40} placeholder={i < 2 ? '必填' : '選填'}
+                onChange={e => { const opts = [...draft.options]; opts[i] = e.target.value; setDraft({ ...draft, options: opts }); }}
+                className="flex-1 px-3" aria-label={`選項 ${i + 1}`} />
+            </div>
+          ))}
+          <div className="mt-2 flex gap-3">
+            <ToyButton tone="gold" disabled={locked || !draft.text.trim() || filled < 2} className="flex items-center gap-2 px-5"
+              onClick={async () => { if (await run({ type: 'herdUpsert', question: { ...draft, options: draft.options.map(o => o.trim()).filter(Boolean) } }, '已儲存題目')) setSel(draft.id); }}>
+              <Save className="size-5" strokeWidth={2.5} />儲存
+            </ToyButton>
+            {herd.some(q => q.id === draft.id) && (
+              <ArmButton label="刪除這題" onConfirm={() => void run({ type: 'herdDelete', id: draft.id }, '已刪除').then(ok => { if (ok) setSel(herd.find(q => q.id !== draft.id)?.id ?? null); })} />
+            )}
+          </div>
+        </PaperCard>
+      )}
+    </div>
+  );
+}
+
+const padOpts = (o: string[]) => [...o, '', '', '', ''].slice(0, 4);
 
 // ───────────────────────────── lottery ─────────────────────────────
 function LotteryPanel({ snapshot, run, compact }: { snapshot: Snapshot; run: Run; compact?: boolean }) {

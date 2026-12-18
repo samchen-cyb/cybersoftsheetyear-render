@@ -1,6 +1,9 @@
 // Simulated players for mock previews, so the host walls, lanes and pen have life.
 import type { GameEngine } from './gameEngine';
-import type { Choice } from './IGameClient';
+import { ICE_CATCH, iceTopple, type Choice } from './IGameClient';
+
+/** standard normal, Box–Muller */
+const gauss = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
 
 const SURNAMES = '陳林黃張李王吳劉蔡楊許鄭謝郭洪曾邱廖賴周';
 const GIVEN = ['怡君', '志豪', '雅婷', '家豪', '淑芬', '建宏', '佳穎', '宗翰', '惠雯', '俊傑', '雅雯', '冠廷', '詩涵', '承恩', '欣怡', '柏翰'];
@@ -85,9 +88,39 @@ export class MockBots {
           break;
         }
         case 'icecream': {
-          if (g.done.has(b.id)) break;
-          const at = b.plan.get('ice') ?? b.plan.set('ice', now + 3000 + Math.random() * 12000).get('ice')!;
-          if (now >= at) e.submitIcecream(b.conn, Math.max(5, g.target + (Math.random() - .45) * 30 * (1.2 - b.skill)), true);
+          // stack a scoop every ~1.1 s with a wobble that shrinks with skill; topple like the phone does
+          const at = b.plan.get('ice') ?? b.plan.set('ice', now + 1200 + Math.random() * 1500).get('ice')!;
+          if (now < at || now >= g.endsAt) break;
+          b.plan.set('ice', now + 950 + Math.random() * 500);
+          const offs = [...(g.stack.get(b.id)?.offs ?? [])];
+          const dx = Math.round(gauss() * (1.2 - b.skill) * 38);
+          if (Math.abs(dx) > ICE_CATCH) break; // missed the cone
+          offs.push(dx);
+          const k = iceTopple(offs);
+          if (k >= 0) offs.splice(k);
+          e.submitIcecream(b.conn, offs);
+          break;
+        }
+        case 'herd': {
+          if (g.sub !== 'question' || g.answers.has(b.id)) break;
+          const key = 'h' + g.index;
+          const at = b.plan.get(key) ?? b.plan.set(key, now + 900 + Math.random() * 7000).get(key)!;
+          if (now < at) break;
+          // a loose herd: each question has a favourite the bots lean towards
+          const n = g.dist.length, fav = (g.index * 7 + 1) % n;
+          e.answerHerd(b.conn, g.index, Math.random() < .45 + .2 * b.skill ? fav : Math.floor(Math.random() * n));
+          break;
+        }
+        case 'flash': {
+          const key = 'f' + g.round;
+          if ((g.times.get(b.id)?.[g.round - 1] ?? 0) !== 0) break;
+          if (g.sub === 'wait') {
+            if (!b.plan.has(key + 'jump')) b.plan.set(key + 'jump', Math.random() < .04 ? 1 : 0);
+            if (b.plan.get(key + 'jump') === 1 && Math.random() < .02) e.submitFlash(b.conn, g.round, -1);
+          } else if (g.sub === 'go') {
+            const ms = b.plan.get(key) ?? b.plan.set(key, 190 + (1.1 - b.skill) * 320 + Math.random() * 140).get(key)!;
+            if (now - g.goStart >= ms + 60) e.submitFlash(b.conn, g.round, Math.round(ms));
+          }
           break;
         }
         case 'circle': {

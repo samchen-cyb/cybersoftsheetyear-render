@@ -111,7 +111,9 @@ export class SignalRGameClient implements IGameClient {
   answerQuiz(index: number, choice: Choice) { return this.safe(HubMethods.AnswerQuiz, index, choice); }
 
   tap(game: TapGame, n = 1) { this.batcher.add(game, n); }
-  submitIcecream(amount: number, done: boolean) { return this.safe(HubMethods.SubmitIcecream, amount, done); }
+  answerHerd(index: number, choice: number) { return this.safe(HubMethods.AnswerHerd, index, choice); }
+  submitFlash(round: number, ms: number) { return this.safe(HubMethods.SubmitFlash, round, ms); }
+  submitIcecream(stack: number[]) { return this.safe(HubMethods.SubmitIcecream, stack); }
   submitCircle(points: number[]) { return this.safe(HubMethods.SubmitCircle, points); }
 
   setWolfHold(holding: boolean) {

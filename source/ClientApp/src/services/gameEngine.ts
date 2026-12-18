@@ -1,16 +1,22 @@
 // Authoritative game engine used by the mock client (one leader tab runs it).
 // Server/Game/GameEngine.cs implements the same rules for production.
 import {
-  CONFIRM_TOKEN, DUEL_TEAMS, GAME_ORDER, duelTeamOf,
-  type AdminCommand, type CircleBest, type Stage, type TapGame, type AdminState, type Choice, type CommandResult, type GameId, type GameState, type Jump,
+  CONFIRM_TOKEN, DUEL_TEAMS, GAME_ORDER, ICE_CATCH, ICE_MAX_SCOOPS, ICE_MIN_GAP_MS, duelTeamOf, iceTopple,
+  type AdminCommand, type HerdQuestion, type CircleBest, type Stage, type TapGame, type AdminState, type Choice, type CommandResult, type GameId, type GameState, type Jump,
   type LivePatch, type LotteryWin, type Phase, type PlayerSelf, type PlayerTag, type QuizQuestion, type RankRow,
   type RegisterResult, type Role, type SelfGame, type ServerEvents, type Snapshot, type TagColor, type WolfRunner,
 } from './IGameClient';
 import { DEFAULT_QUIZ } from './defaultQuiz';
+import { DEFAULT_HERD } from './defaultHerd';
 import { circleScore } from '../lib/circleScore';
 
 const DEFAULT_STAGES = (): Stage[] => GAME_ORDER.map(g => ({ id: g, game: g }));
-const ICE_MAX_RATE = 45;   // % per second at full squeeze
+const ICE_MS = 30_000;
+const HERD_PTS = 20;       // per question, for picking the majority
+const HERD_MS = 10_000;
+const FLASH_ROUNDS = 5, FLASH_GO_MS = 2500, FLASH_BETWEEN_MS = 3000;
+const FLASH_MIN_MS = 100, FLASH_MAX_MS = 2500, FLASH_MISS_MS = 1000, FLASH_BEST_OF = 3;
+const flashWait = () => 2000 + Math.floor(Math.random() * 3001); // red for 2–5 s, never announced
 const DUEL_PUSH = 3;       // beam sensitivity: 3 × relative lead in taps per member
 const TAP_RATE = 15;       // max taps per second the server accepts
 
@@ -40,19 +46,28 @@ type WolfG = { game: 'wolf'; sub: 'green' | 'yellow' | 'red'; lightStart: number
   mine: Map<string, { rank: number; pts: number }>; target: number };
 type LotteryG = { game: 'lottery'; sub: 'pen' | 'drawing' | 'winner'; revealAt?: number; winners: string[] };
 type Mine = Map<string, { rank: number; pts: number }>;
-type IceG = { game: 'icecream'; startAt: number; endsAt: number; target: number;
-  amt: Map<string, { v: number; at: number }>; done: Set<string>; mine: Mine };
+type IceG = { game: 'icecream'; startAt: number; endsAt: number;
+  stack: Map<string, { offs: number[]; at: number }>; peak: Map<string, number>; mine: Mine };
+type HerdG = { game: 'herd'; questions: HerdQuestion[]; sub: 'question' | 'reveal'; index: number; qStart: number; endsAt?: number;
+  answers: Map<string, { c: number; ms: number }>; totals: Map<string, number>; totalMs: Map<string, number>;
+  lastPts: Map<string, number>; dist: number[]; majority: number[] };
+type FlashG = { game: 'flash'; sub: 'wait' | 'go' | 'between'; round: number; goAt: number; goStart: number; endsAt?: number;
+  times: Map<string, number[]>; roundTop: RankRow[]; mine: Mine };
 type CircleG = { game: 'circle'; startAt: number; endsAt: number; attempts: number;
   best: Map<string, { score: number; points: number[]; at: number }>; last: Map<string, number>; tries: Map<string, number>; mine: Mine };
 type DuelG = { game: 'duel'; startAt: number; endsAt: number; rate: number; counts: Map<string, number>; seqs: Map<string, number>;
   team: Map<string, 0 | 1>; members: [number, number]; taps: [number, number]; pos: number; winner?: 0 | 1 | -1; mine: Mine };
-type G = CountG | QuizG | RaceG | ShearG | WolfG | LotteryG | IceG | CircleG | DuelG;
+type G = CountG | QuizG | HerdG | FlashG | RaceG | ShearG | WolfG | LotteryG | IceG | CircleG | DuelG;
 
-/** Ice cream: distance from the target line; going over costs triple, over 100 % spills. */
-const iceErr = (v: number, target: number) => (v > 100 ? Infinity : v <= target ? target - v : (v - target) * 3);
+/** Flash: average of the best 3 of 5 rounds; a false start or a missed round counts as 1000 ms. */
+const flashScore = (t: number[]) => {
+  const v = t.map(x => (x > 0 ? x : FLASH_MISS_MS)).sort((a, b) => a - b).slice(0, FLASH_BEST_OF);
+  return v.reduce((a, b) => a + b, 0) / v.length;
+};
+const flashBest = (t: number[]) => { const v = t.filter(x => x > 0); return v.length ? Math.min(...v) : 0; };
 
 export interface EngineSave {
-  players: PlayerRec[]; quiz: QuizQuestion[]; winners: LotteryWin[]; finalists: string[]; completed: string[];
+  players: PlayerRec[]; quiz: QuizQuestion[]; herd?: HerdQuestion[]; winners: LotteryWin[]; finalists: string[]; completed: string[];
   stages?: Stage[]; current?: string | null;
   roomCode: string; options: Snapshot['options']; lottery: AdminState['lottery']; tagSeq: number;
   phase: Phase; prevRanks: [string, number][];
@@ -73,6 +88,7 @@ export class GameEngine {
   finalists = new Set<string>();
   private winners: LotteryWin[] = [];
   quiz: QuizQuestion[] = structuredClone(DEFAULT_QUIZ);
+  herd: HerdQuestion[] = structuredClone(DEFAULT_HERD);
   private options: Snapshot['options'] = { raceMode: 'tap', wolfFinalists: 10 };
   private lottery: AdminState['lottery'] = { prize: '頭獎', draw: 1, pool: 'all', excludeWinners: true };
   g: G | null = null;
@@ -184,19 +200,47 @@ export class GameEngine {
     return ok();
   }
 
-  submitIcecream(connId: string, amount: number, done: boolean): CommandResult {
+  answerHerd(connId: string, index: number, c: number): CommandResult {
     const id = this.playerOf(connId);
     const g = this.g;
     if (!id) return fail('請先進場');
-    if (g?.game !== 'icecream' || this.phase.kind !== 'playing') return fail('現在不能擠冰淇淋');
-    if (!Number.isFinite(amount) || amount < 0) return fail('數值不正確');
-    if (g.done.has(id)) return fail('已經交出去了');
+    if (g?.game !== 'herd' || g.sub !== 'question' || g.index !== index) return fail('這題已經結束了');
+    if (!Number.isInteger(c) || c < 0 || c >= g.dist.length) return fail('選項不正確');
+    if (g.answers.has(id)) return fail('已經選過了');
+    g.answers.set(id, { c, ms: Date.now() - g.qStart });
+    g.dist[c]++;
+    this.dSelf.add(id); this.dLive = true;
+    return ok();
+  }
+
+  /** The phone measures the reaction itself (green shown → finger down), so network lag doesn't count. */
+  submitFlash(connId: string, round: number, ms: number): CommandResult {
+    const id = this.playerOf(connId);
+    const g = this.g;
+    if (!id) return fail('請先進場');
+    if (g?.game !== 'flash' || this.phase.kind !== 'playing' || round !== g.round || g.sub === 'between') return fail('這一輪已經結束了');
+    let t = g.times.get(id);
+    if (!t) { t = new Array<number>(FLASH_ROUNDS).fill(0); g.times.set(id, t); }
+    if (t[round - 1] !== 0) return fail('這一輪已經按過了');
+    // a tap while the server still shows red, or one faster than humanly possible, is a false start
+    t[round - 1] = g.sub === 'wait' || !(ms >= FLASH_MIN_MS) ? -1 : Math.min(Math.round(ms), FLASH_MAX_MS);
+    this.dSelf.add(id); this.dLive = true;
+    return ok();
+  }
+
+  submitIcecream(connId: string, stack: number[]): CommandResult {
+    const id = this.playerOf(connId);
+    const g = this.g;
+    if (!id) return fail('請先進場');
+    if (g?.game !== 'icecream' || this.phase.kind !== 'playing') return fail('現在不能疊冰淇淋');
+    if (!Array.isArray(stack) || stack.length > ICE_MAX_SCOOPS || stack.some(d => !Number.isInteger(d) || Math.abs(d) > ICE_CATCH)) return fail('冰淇淋塔格式不正確');
     const now = Date.now();
-    const cap = ((now - g.startAt) / 1000) * ICE_MAX_RATE + 3; // can't squeeze faster than the machine
-    const prev = g.amt.get(id)?.v ?? 0;
-    const v = Math.round(Math.max(prev, Math.min(amount, cap, 130)) * 10) / 10;
-    if (v > 0 && v !== prev) g.amt.set(id, { v, at: now });
-    if (done && v > 0) g.done.add(id);
+    // the machine can't drop scoops faster than one per ICE_MIN_GAP_MS
+    if (stack.length > Math.floor((now - g.startAt) / ICE_MIN_GAP_MS) + 1) return fail('疊太快了');
+    if (iceTopple(stack) >= 0) return fail('這座塔站不穩');
+    const prev = g.stack.get(id);
+    g.stack.set(id, { offs: [...stack], at: prev && prev.offs.length === stack.length ? prev.at : now });
+    g.peak.set(id, Math.max(g.peak.get(id) ?? 0, stack.length));
     this.dSelf.add(id); this.dLive = true;
     return ok();
   }
@@ -372,6 +416,31 @@ export class GameEngine {
       case 'quizRestoreDefaults':
         if (this.g?.game === 'quiz') return fail('快問快答進行中，結束後再編輯');
         this.quiz = structuredClone(DEFAULT_QUIZ); this.dAdmin = true; return ok();
+      case 'herdUpsert': {
+        if (this.g?.game === 'herd' && this.phase.kind === 'playing') return fail('羊群心理學進行中，結束後再編輯');
+        const q = cmd.question;
+        const opts = q.options.map(o => o.trim()).filter(Boolean).map(o => o.slice(0, 40));
+        if (!q.text.trim()) return fail('請填題目');
+        if (opts.length < 2 || opts.length > 4) return fail('選項要 2～4 個');
+        const clean: HerdQuestion = { id: q.id || rid(8), text: q.text.trim().slice(0, 120), options: opts };
+        const i = this.herd.findIndex(x => x.id === clean.id);
+        if (i >= 0) this.herd[i] = clean; else this.herd.push(clean);
+        this.dAdmin = true; return ok();
+      }
+      case 'herdDelete':
+        if (this.g?.game === 'herd' && this.phase.kind === 'playing') return fail('羊群心理學進行中，結束後再編輯');
+        if (this.herd.length <= 1) return fail('至少要保留一題');
+        this.herd = this.herd.filter(q => q.id !== cmd.id); this.dAdmin = true; return ok();
+      case 'herdReorder': {
+        if (this.g?.game === 'herd' && this.phase.kind === 'playing') return fail('羊群心理學進行中，結束後再編輯');
+        const map = new Map(this.herd.map(q => [q.id, q]));
+        const next = [...new Set(cmd.ids)].map(id => map.get(id)).filter((q): q is HerdQuestion => !!q);
+        if (next.length !== this.herd.length) return fail('題目清單不一致，請重新整理');
+        this.herd = next; this.dAdmin = true; return ok();
+      }
+      case 'herdRestoreDefaults':
+        if (this.g?.game === 'herd' && this.phase.kind === 'playing') return fail('羊群心理學進行中，結束後再編輯');
+        this.herd = structuredClone(DEFAULT_HERD); this.dAdmin = true; return ok();
       case 'lotteryConfig':
         this.lottery = { prize: cmd.prize.trim().slice(0, 30) || '幸運獎', draw: clamp(cmd.draw, 1, 20), pool: cmd.pool, excludeWinners: cmd.excludeWinners };
         this.dAdmin = true; this.dSnap = true; return ok();
@@ -408,6 +477,11 @@ export class GameEngine {
         if (g.game === 'quiz') {
           if (g.sub === 'question') { this.quizReveal(); return ok(); }
           if (g.index + 1 < this.quiz.length) { this.quizNext(); return ok(); }
+          this.endGame(); return ok();
+        }
+        if (g.game === 'herd') {
+          if (g.sub === 'question') { this.herdReveal(); return ok(); }
+          if (g.index + 1 < g.questions.length) { this.herdNext(); return ok(); }
           this.endGame(); return ok();
         }
         if (g.game === 'lottery') {
@@ -492,8 +566,15 @@ export class GameEngine {
         this.g = { game: 'lottery', sub: 'pen', winners: [] };
         break;
       case 'icecream':
-        this.g = { game: 'icecream', startAt: now, endsAt: now + 20_000, target: 65 + Math.floor(Math.random() * 26),
-          amt: new Map(), done: new Set(), mine: new Map() };
+        this.g = { game: 'icecream', startAt: now, endsAt: now + ICE_MS, stack: new Map(), peak: new Map(), mine: new Map() };
+        break;
+      case 'herd':
+        this.g = { game: 'herd', questions: structuredClone(this.herd), sub: 'question', index: -1, qStart: 0, answers: new Map(),
+          totals: new Map(), totalMs: new Map(), lastPts: new Map(), dist: [], majority: [] };
+        this.herdNext();
+        break;
+      case 'flash':
+        this.g = { game: 'flash', sub: 'wait', round: 1, goAt: now + flashWait(), goStart: 0, times: new Map(), roundTop: [], mine: new Map() };
         break;
       case 'circle':
         this.g = { game: 'circle', startAt: now, endsAt: now + 30_000, attempts: 0, best: new Map(), last: new Map(), tries: new Map(), mine: new Map() };
@@ -556,14 +637,25 @@ export class GameEngine {
         return;
       case 'icecream': {
         const ids = this.iceOrder(g);
-        this.award('icecream', ids.filter(id => iceErr(g.amt.get(id)!.v, g.target) < Infinity), ids, g.mine);
+        this.award('icecream', ids, [...g.stack.keys()], g.mine);
         top10 = this.iceTop(g);
         break;
       }
       case 'circle': {
         const ids = this.circleOrder(g);
         this.award('circle', ids.filter(id => g.best.get(id)!.score > 0), ids, g.mine);
-        top10 = this.circleTop(g);
+        top10 = this.circleTop(g, true);
+        break;
+      }
+      case 'herd':
+        if (g.sub === 'question') this.herdReveal();
+        top10 = this.herdTop(g);
+        break;
+      case 'flash': {
+        if (g.sub !== 'between') this.flashBetween(g, Date.now());
+        const ids = this.flashOrder(g);
+        this.award('flash', ids, ids, g.mine);
+        top10 = this.flashTop(g);
         break;
       }
       case 'duel': {
@@ -692,25 +784,78 @@ export class GameEngine {
     this.award('wolf', final, [...g.participants], g.mine);
   }
 
+  // ── herd
+  private herdNext() {
+    const g = this.g as HerdG;
+    g.index++;
+    g.sub = 'question'; g.answers.clear(); g.lastPts.clear(); g.majority = [];
+    g.dist = new Array<number>(g.questions[g.index]?.options.length ?? 0).fill(0);
+    g.qStart = Date.now(); g.endsAt = g.qStart + HERD_MS;
+    this.dSnap = this.dSelfAll = true; this.dLive = true;
+  }
+  private herdReveal() {
+    const g = this.g as HerdG;
+    const max = g.dist.length ? Math.max(...g.dist) : 0;
+    g.majority = max === 0 ? [] : g.dist.flatMap((n, i) => (n === max ? [i] : []));
+    for (const [id, a] of g.answers) {
+      const pts = g.majority.includes(a.c) ? HERD_PTS : 0;
+      g.lastPts.set(id, pts);
+      g.totals.set(id, (g.totals.get(id) ?? 0) + pts);
+      g.totalMs.set(id, (g.totalMs.get(id) ?? 0) + a.ms);
+      this.addPoints(id, pts);
+    }
+    g.sub = 'reveal'; g.endsAt = undefined;
+    this.dSnap = this.dSelfAll = true;
+  }
+  /** Most majority picks first; ties → the quicker voter. */
+  private herdTop(g: HerdG): RankRow[] {
+    return [...g.totals.entries()].filter(e => e[1] > 0)
+      .sort((a, b) => b[1] - a[1] || (g.totalMs.get(a[0]) ?? 0) - (g.totalMs.get(b[0]) ?? 0)).slice(0, 10)
+      .flatMap(([id, v], i) => { const t = this.players.get(id)?.tag; return t ? [{ rank: i + 1, player: t, value: v, detail: `跟對 ${v / HERD_PTS} 題` }] : []; });
+  }
+
+  // ── flash
+  private flashBetween(g: FlashG, now: number) {
+    const r = g.round - 1;
+    g.roundTop = [...g.times.entries()].filter(e => e[1][r] > 0).sort((a, b) => a[1][r] - b[1][r]).slice(0, 5)
+      .flatMap(([id, t], i) => { const tag = this.players.get(id)?.tag; return tag ? [{ rank: i + 1, player: tag, value: t[r] }] : []; });
+    g.sub = 'between'; g.endsAt = now + FLASH_BETWEEN_MS;
+    this.dSnap = this.dSelfAll = true; this.dLive = true;
+  }
+  private flashOrder(g: FlashG): string[] {
+    const best = (t: number[]) => flashBest(t) || Infinity;
+    return [...g.times.entries()].filter(e => e[1].some(v => v !== 0))
+      .sort((a, b) => flashScore(a[1]) - flashScore(b[1]) || best(a[1]) - best(b[1])).map(e => e[0]);
+  }
+  private flashTop(g: FlashG): RankRow[] {
+    return this.flashOrder(g).slice(0, 10).flatMap((id, i) => {
+      const tag = this.players.get(id)?.tag; const t = g.times.get(id)!; const b = flashBest(t);
+      return tag ? [{ rank: i + 1, player: tag, value: Math.round(flashScore(t)), detail: b ? `最快 ${b} ms` : '全部犯規' }] : [];
+    });
+  }
+
   // ── ice cream
+  /** Tallest tower first; same height → whoever reached it first. */
   private iceOrder(g: IceG): string[] {
-    return [...g.amt.entries()].sort((a, b) => iceErr(a[1].v, g.target) - iceErr(b[1].v, g.target) || a[1].at - b[1].at).map(e => e[0]);
+    return [...g.stack.entries()].filter(e => e[1].offs.length > 0)
+      .sort((a, b) => b[1].offs.length - a[1].offs.length || a[1].at - b[1].at).map(e => e[0]);
   }
   private iceTop(g: IceG): RankRow[] {
     return this.iceOrder(g).slice(0, 10).flatMap((id, i) => {
-      const t = this.players.get(id)?.tag; const v = g.amt.get(id)!.v; const e = iceErr(v, g.target);
-      return t ? [{ rank: i + 1, player: t, value: v, detail: e === Infinity ? '溢出' : v < g.target ? `少 ${(g.target - v).toFixed(1)}%` : v > g.target ? `多 ${(v - g.target).toFixed(1)}%` : '剛好' }] : [];
+      const t = this.players.get(id)?.tag; const s = g.stack.get(id)!; const peak = g.peak.get(id) ?? 0;
+      return t ? [{ rank: i + 1, player: t, value: s.offs.length, detail: peak > s.offs.length ? `最高曾疊到 ${peak} 球` : undefined, art: [...s.offs] }] : [];
     });
   }
+  private iceHighest(g: IceG) { let m = 0; for (const s of g.stack.values()) m = Math.max(m, s.offs.length); return m; }
 
   // ── circle
   private circleOrder(g: CircleG): string[] {
     return [...g.best.entries()].sort((a, b) => b[1].score - a[1].score || a[1].at - b[1].at).map(e => e[0]);
   }
-  private circleTop(g: CircleG): RankRow[] {
+  private circleTop(g: CircleG, art = false): RankRow[] {
     return this.circleOrder(g).slice(0, 10).flatMap((id, i) => {
-      const t = this.players.get(id)?.tag;
-      return t ? [{ rank: i + 1, player: t, value: g.best.get(id)!.score }] : [];
+      const t = this.players.get(id)?.tag; const b = g.best.get(id)!;
+      return t ? [{ rank: i + 1, player: t, value: b.score, art: art ? [...b.points] : undefined }] : [];
     });
   }
   private circleBest(g: CircleG): CircleBest[] {
@@ -790,10 +935,25 @@ export class GameEngine {
           break;
         case 'shear':
         case 'circle':
+        case 'icecream':
           if (now >= g.endsAt) this.endGame();
           break;
-        case 'icecream':
-          if (now >= g.endsAt || (g.done.size > 0 && g.done.size >= online)) this.endGame();
+        case 'herd':
+          if (g.sub === 'question' && (now >= (g.endsAt ?? 0) || (g.answers.size > 0 && g.answers.size >= online))) this.herdReveal();
+          break;
+        case 'flash':
+          if (g.sub === 'wait' && now >= g.goAt) {
+            g.sub = 'go'; g.goStart = now; g.endsAt = now + FLASH_GO_MS;
+            this.dSnap = this.dSelfAll = true; this.dLive = true;
+          } else if (g.sub === 'go') {
+            let tapped = 0;
+            for (const t of g.times.values()) if (t[g.round - 1] !== 0) tapped++;
+            if (now >= (g.endsAt ?? 0) || (tapped > 0 && tapped >= online)) this.flashBetween(g, now);
+          } else if (g.sub === 'between' && now >= (g.endsAt ?? 0)) {
+            if (g.round >= FLASH_ROUNDS) { this.endGame(); break; }
+            g.round++; g.sub = 'wait'; g.goAt = now + flashWait(); g.endsAt = undefined; g.roundTop = [];
+            this.dSnap = this.dSelfAll = true; this.dLive = true;
+          }
           break;
         case 'duel':
           if (now >= g.endsAt || Math.abs(g.pos) >= 1) this.endGame();
@@ -916,7 +1076,21 @@ export class GameEngine {
         return { game: 'wolf', sub: g.sub, lightEndsAt: g.lightEndsAt, round: g.round, alive: g.alive.size,
           participants: g.participants.size, finalistsTarget: g.target, caught: this.tagsOf(g.caughtRecent), front: host ? this.wolfFront(g) : [] };
       case 'icecream':
-        return { game: 'icecream', sub: 'running', endsAt: g.endsAt, target: g.target, top10: this.iceTop(g), players: g.amt.size, done: g.done.size };
+        return { game: 'icecream', sub: 'running', endsAt: g.endsAt, top10: this.iceTop(g), players: g.stack.size, highest: this.iceHighest(g) };
+      case 'herd': {
+        const q = g.questions[g.index];
+        return { game: 'herd', sub: g.sub, index: g.index, total: g.questions.length, endsAt: g.endsAt, timeLimit: HERD_MS,
+          question: q ? { text: q.text, options: [...q.options] } : undefined, answered: g.answers.size,
+          reveal: g.sub === 'reveal' ? { distribution: [...g.dist], majority: [...g.majority], top10: this.herdTop(g) } : undefined };
+      }
+      case 'flash': {
+        const r = g.round - 1;
+        let reacted = 0, fouls = 0;
+        for (const t of g.times.values()) { if (t[r] > 0) reacted++; else if (t[r] < 0) fouls++; }
+        // goAt is never sent: the phones only learn about green when it happens
+        return { game: 'flash', sub: g.sub, round: g.round, total: FLASH_ROUNDS, endsAt: g.endsAt, reacted, fouls,
+          roundTop: g.sub === 'between' ? g.roundTop : undefined, top10: this.flashTop(g) };
+      }
       case 'circle':
         return { game: 'circle', sub: 'running', endsAt: g.endsAt, top10: this.circleTop(g), best: host ? this.circleBest(g) : [], attempts: g.attempts };
       case 'duel':
@@ -941,7 +1115,13 @@ export class GameEngine {
       case 'race': return { game: 'race', lanes: this.raceLanes(g), finishers: g.order.length, participants: [...g.counts.values()].filter(c => c > 0).length };
       case 'shear': return { game: 'shear', totalSnips: g.total, top10: this.shearTop(g) };
       case 'wolf': return { game: 'wolf', alive: g.alive.size, front: this.wolfFront(g) };
-      case 'icecream': return { game: 'icecream', top10: this.iceTop(g), players: g.amt.size, done: g.done.size };
+      case 'icecream': return { game: 'icecream', top10: this.iceTop(g), players: g.stack.size, highest: this.iceHighest(g) };
+      case 'herd': return { game: 'herd', answered: g.answers.size, online };
+      case 'flash': {
+        let reacted = 0, fouls = 0;
+        for (const t of g.times.values()) { if (t[g.round - 1] > 0) reacted++; else if (t[g.round - 1] < 0) fouls++; }
+        return { game: 'flash', reacted, fouls };
+      }
       case 'circle': return { game: 'circle', top10: this.circleTop(g), best: this.circleBest(g), attempts: g.attempts };
       case 'duel': return { game: 'duel', pos: g.pos, taps: [...g.taps] as [number, number], mvp: this.duelMvp(g, 5) };
       default: return null;
@@ -981,9 +1161,24 @@ export class GameEngine {
           break;
         }
         case 'icecream': {
-          const m = g.mine.get(id); const v = g.amt.get(id)?.v ?? 0;
+          const m = g.mine.get(id);
           const idx = this.iceOrder(g).indexOf(id);
-          game = { game: 'icecream', amount: v, done: g.done.has(id), bust: v > 100, rank: m?.rank || (idx >= 0 ? idx + 1 : undefined), points: m?.pts };
+          game = { game: 'icecream', height: g.stack.get(id)?.offs.length ?? 0, stack: [...(g.stack.get(id)?.offs ?? [])], rank: m?.rank || (idx >= 0 ? idx + 1 : undefined), points: m?.pts };
+          break;
+        }
+        case 'herd': {
+          const a = g.answers.get(id);
+          game = { game: 'herd', index: g.index, choice: a?.c, inHerd: g.sub === 'reveal' && a ? g.majority.includes(a.c) : undefined,
+            points: g.sub === 'reveal' ? g.lastPts.get(id) ?? 0 : undefined, herdTotal: g.totals.get(id) ?? 0 };
+          break;
+        }
+        case 'flash': {
+          const m = g.mine.get(id);
+          const t = g.times.get(id) ?? new Array<number>(FLASH_ROUNDS).fill(0);
+          const played = t.some(v => v !== 0);
+          const idx = !m && played ? this.flashOrder(g).indexOf(id) : -1;
+          game = { game: 'flash', round: g.round, times: [...t], avg: played ? Math.round(flashScore(t)) : undefined,
+            rank: m?.rank || (idx >= 0 ? idx + 1 : undefined), points: m?.pts };
           break;
         }
         case 'circle': {
@@ -1016,7 +1211,7 @@ export class GameEngine {
     return {
       players: [...this.players.values()].sort((a, b) => ranks.get(a.tag.id)! - ranks.get(b.tag.id)!)
         .map(r => ({ player: r.tag, totalScore: r.totalScore, rank: ranks.get(r.tag.id)!, online: online.has(r.tag.id), finalist: this.finalists.has(r.tag.id) })),
-      quiz: this.quiz, winners: [...this.winners].reverse(), lottery: { ...this.lottery },
+      quiz: this.quiz, herd: this.herd, winners: [...this.winners].reverse(), lottery: { ...this.lottery },
     };
   }
 
@@ -1024,14 +1219,14 @@ export class GameEngine {
   save(): EngineSave {
     const p = this.phase;
     const phase: Phase = p.kind === 'playing' || p.kind === 'countdown' ? { kind: 'rules', game: p.game } : p;
-    return { players: [...this.players.values()], quiz: this.quiz, winners: this.winners, finalists: [...this.finalists],
+    return { players: [...this.players.values()], quiz: this.quiz, herd: this.herd, winners: this.winners, finalists: [...this.finalists],
       completed: [...this.completed], stages: this.stages, current: this.current, roomCode: this.roomCode, options: this.options, lottery: this.lottery, tagSeq: this.tagSeq,
       phase, prevRanks: [...this.prevRanks] };
   }
   load(s: EngineSave) {
     this.players.clear(); this.byToken.clear(); this.byEmp.clear();
     for (const r of s.players) { this.players.set(r.tag.id, r); this.byToken.set(r.token, r.tag.id); this.byEmp.set(r.tag.empNo, r.tag.id); }
-    this.quiz = s.quiz; this.winners = s.winners; this.finalists = new Set(s.finalists); this.completed = new Set(s.completed);
+    this.quiz = s.quiz; if (s.herd?.length) this.herd = s.herd; this.winners = s.winners; this.finalists = new Set(s.finalists); this.completed = new Set(s.completed);
     this.stages = s.stages?.length ? s.stages : DEFAULT_STAGES(); // older saves: default ids equal the game ids
     this.current = s.current && this.stages.some(x => x.id === s.current) ? s.current : null;
     this.roomCode = s.roomCode; this.options = s.options; this.lottery = s.lottery; this.tagSeq = s.tagSeq;

@@ -4,7 +4,8 @@ import { useGame, useRemaining } from '../../hooks/useGame';
 import { Sheep } from '../../components/svg/Sheep';
 import { WolfHead } from '../../components/svg/Wolf';
 import { EarTag, Fence, QuizShape, Scissors } from '../../components/svg/Props';
-import { Doodle, IceCreamCone, Wand, WizardHat } from '../../components/svg/Fun';
+import { Zap } from 'lucide-react';
+import { Doodle, IceTower, Wand, WizardHat } from '../../components/svg/Fun';
 import { RULES } from '../../lib/rules';
 import { GAME_NAMES, stageOf, type GameId, type RankRow } from '../../services/IGameClient';
 import { sfx } from './sound';
@@ -17,7 +18,18 @@ function Illustration({ game }: { game: GameId }) {
     case 'shear': return <div className="relative"><Sheep tagColor={5} className="w-full" /><Scissors open={0.6} className="absolute -bottom-[10%] -left-[10%] w-1/2" /></div>;
     case 'wolf': return <WolfHead view="front" eyes="red" className="w-full" />;
     case 'lottery': return <div className="flex items-end"><WolfHead view="front" eyes="open" jaw className="w-1/2" /><Sheep pose="startled" tagColor={1} className="w-1/2" /></div>;
-    case 'icecream': return <IceCreamCone fill={0.75} target={0.8} className="mx-auto h-[40cqh]" />;
+    case 'icecream': return <IceTower offs={[0, 14, -10, 18, -6]} seed={0} className="mx-auto h-[44cqh]" />;
+    case 'herd': return (
+      <div className="flex items-end justify-center">
+        <Sheep pose="walk" tagColor={3} className="w-[38%]" /><Sheep pose="walk" tagColor={5} className="-ml-[8%] w-[38%]" /><Sheep pose="idle" tagColor={1} className="-ml-[8%] w-[38%]" />
+      </div>
+    );
+    case 'flash': return (
+      <div className="relative">
+        <Sheep pose="startled" tagColor={6} className="w-full" />
+        <Zap className="absolute -right-[6%] -top-[12%] size-[45%] rotate-12" strokeWidth={2.2} fill="var(--c-gold)" color="var(--c-ink)" />
+      </div>
+    );
     case 'circle': return <Doodle points={CIRCLE_DEMO} className="w-full" />;
     case 'duel': return (
       <div className="relative">
@@ -96,11 +108,13 @@ function RowTag({ row }: { row: RankRow }) {
 const VALUE_UNIT: Record<GameId, (r: RankRow) => string> = {
   count: r => `猜 ${r.value}${r.detail ? `，${r.detail}` : ''}`,
   quiz: r => `${r.value} 分`,
+  herd: r => `${r.value} 分${r.detail ? `・${r.detail}` : ''}`,
+  flash: r => `平均 ${r.value} ms`,
   race: r => r.detail ?? `${r.value} 步`,
   shear: r => `${r.value} 撮`,
   wolf: r => `${r.value} 步`,
   lottery: r => `${r.value}`,
-  icecream: r => `${r.value}%${r.detail ? `，${r.detail}` : ''}`,
+  icecream: r => `${r.value} 球`,
   circle: r => `${r.value.toFixed(1)} 分`,
   duel: r => `${r.value} 次${r.detail ? `・${r.detail}` : ''}`,
 };
@@ -108,6 +122,7 @@ const VALUE_UNIT: Record<GameId, (r: RankRow) => string> = {
 /** Podium for 1–3, two columns for 4–10. All top-10 badges are gold. */
 export function RoundResultView({ game, rows }: { game: GameId; rows: RankRow[] }) {
   useEffect(() => { sfx.fanfare(); }, []);
+  if (rows.some(r => r.art?.length)) return <ArtResultView game={game} rows={rows} />;
   const st = useStageTitle(game);
   const { snapshot } = useGame();
   const duel = snapshot?.game?.game === 'duel' ? snapshot.game : null;
@@ -147,6 +162,58 @@ export function RoundResultView({ game, rows }: { game: GameId; rows: RankRow[] 
             ))}
           </div>
         </>
+      )}
+    </div>
+  );
+}
+
+/** The player's work: their circle or their ice-cream tower. */
+function Art({ game, row, minScoops, className }: { game: GameId; row: RankRow; minScoops: number; className?: string }) {
+  if (!row.art?.length) return <div className={className} />;
+  return game === 'icecream'
+    ? <IceTower offs={row.art} seed={row.player.tagColor} minScoops={minScoops} className={className} />
+    : <Doodle points={row.art} className={className} />;
+}
+
+/**
+ * Results for games with a visible work (circle, ice cream): the top three as big cards with their
+ * work, 4–10 as a row of smaller cards — every entry shows what the player made.
+ */
+function ArtResultView({ game, rows }: { game: GameId; rows: RankRow[] }) {
+  const st = useStageTitle(game);
+  const tallest = game === 'icecream' ? Math.max(4, ...rows.map(r => r.art?.length ?? 0)) : 0;
+  const podium = [rows[1], rows[0], rows[2]];
+  return (
+    <div className="flex h-full flex-col px-[3%]">
+      <h1 className="font-display text-center leading-tight" style={{ fontSize: 'var(--fs-host-h1)' }}>{st.name}　前 10 名作品</h1>
+      <div className="mt-[1.5cqh] flex min-h-0 flex-[1.35] items-end justify-center gap-[2.5%]">
+        {podium.map((r, i) => r ? (
+          <div key={r.player.id} className="paper flex h-full w-[26%] min-h-0 flex-col items-center px-[1.5cqh] pb-[1cqh] pt-[1.5cqh] text-on"
+            style={{ height: ['92%', '100%', '86%'][i], background: i === 1 ? 'var(--paper-grain), var(--c-gold)' : undefined, animation: `card-in .6s var(--ease-pop) ${[0.3, 0.6, 0][i]}s both` }}>
+            <Art game={game} row={r} minScoops={tallest} className="min-h-0 w-full flex-1" />
+            <span className="mt-[1cqh] flex max-w-full items-center gap-[1cqh]" style={{ fontSize: 'var(--fs-host-body)' }}>
+              <span className="num-tab grid size-[5cqh] shrink-0 place-items-center rounded-full border-[3px] border-line bg-gold font-black">{r.rank}</span>
+              <EarTag color={r.player.tagColor} className="min-stroke h-[3.8cqh] shrink-0" />
+              <span className="truncate font-black">{r.player.nickname}</span>
+            </span>
+            <span className="num-tab font-black" style={{ fontSize: 'var(--fs-host-body)' }}>{VALUE_UNIT[game](r)}</span>
+          </div>
+        ) : <div key={i} className="w-[26%]" />)}
+      </div>
+      {rows.length > 3 && (
+        <div className="mt-[1.5cqh] grid min-h-0 flex-1 gap-[1.2%]" style={{ gridTemplateColumns: 'repeat(7, minmax(0, 1fr))' }}>
+          {rows.slice(3).map((r, i) => (
+            <div key={r.player.id} className="paper flex min-h-0 flex-col items-center px-[0.8cqh] pb-[0.6cqh] pt-[1cqh] text-on"
+              style={{ animation: `card-in .4s var(--ease-pop) ${0.9 + i * 0.06}s both`, fontSize: 'var(--fs-host-meta)' }}>
+              <Art game={game} row={r} minScoops={tallest} className="min-h-0 w-full flex-1" />
+              <span className="mt-[0.6cqh] flex max-w-full items-center gap-[0.6cqh]">
+                <span className="num-tab grid h-[3.6cqh] min-w-[3.6cqh] shrink-0 place-items-center rounded-full border-[3px] border-line bg-gold px-[0.3cqh]">{r.rank}</span>
+                <span className="truncate font-black">{r.player.nickname}</span>
+              </span>
+              <span className="num-tab">{VALUE_UNIT[game](r)}</span>
+            </div>
+          ))}
+        </div>
       )}
     </div>
   );

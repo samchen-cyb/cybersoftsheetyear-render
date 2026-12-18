@@ -1,55 +1,9 @@
-// Props for the newer games: soft-serve cone, wizard hat, wand, spark. Same paper-cut style:
+// Props for the newer games: ice-cream tower, wizard hat, wand, spark, circle doodle. Same paper-cut style:
 // flat fills, thick ink outlines.
-import { memo, useId } from 'react';
+import { memo } from 'react';
+import { CONE_H, CONE_W, SCOOP_H, conePath, flavorOf, scoopPath, scoopY, towerXs } from '../../lib/iceTower';
 
 const INK = 'var(--c-ink)';
-
-/**
- * Soft-serve on a waffle cone. fill: 0 = empty cone, 1 = brim of the swirl, up to 1.3 spills.
- * target (0–1) draws the dashed goal line.
- */
-export const IceCreamCone = memo(function IceCreamCone({ fill, target, flavor = 'var(--c-paper)', className }: {
-  fill: number; target?: number; flavor?: string; className?: string;
-}) {
-  const clip = useId();
-  const H = 200, base = 250;
-  const f = Math.max(0, Math.min(1.3, fill));
-  const top = base - f * H;
-  const tiers = [0, 1, 2, 3, 4, 5].map(i => ({ cy: base - 16 - i * 34, rx: 70 - i * 9 }));
-  const spill = f > 1;
-  return (
-    <svg viewBox="0 -40 200 440" className={className} aria-hidden preserveAspectRatio="xMidYMax meet">
-      <defs>
-        <clipPath id={clip}><rect x="-20" y={top} width="240" height={base - top + 30} /></clipPath>
-      </defs>
-      {/* cone */}
-      <path d={`M30 ${base} L170 ${base} L100 396 Z`} fill="var(--c-kraft)" stroke={INK} strokeWidth="5" strokeLinejoin="round" />
-      <g stroke="var(--c-kraft-dk)" strokeWidth="4">
-        {[0, 1, 2, 3].map(i => <path key={'a' + i} d={`M${48 + i * 32} ${base} L${78 + i * 10} ${base + 100 - i * 18}`} />)}
-        {[0, 1, 2, 3].map(i => <path key={'b' + i} d={`M${152 - i * 32} ${base} L${122 - i * 10} ${base + 100 - i * 18}`} />)}
-      </g>
-      <rect x="22" y={base - 8} width="156" height="18" rx="9" fill="var(--c-kraft)" stroke={INK} strokeWidth="5" />
-      {/* swirl, revealed from the bottom up */}
-      <g clipPath={`url(#${clip})`}>
-        {tiers.map((t, i) => (
-          <ellipse key={i} cx={100 + (i % 2 ? 4 : -4)} cy={t.cy} rx={t.rx} ry="24" fill={flavor} stroke={INK} strokeWidth="5" />
-        ))}
-        <path d={`M100 ${base - 16 - 6 * 34 + 8} q-6 -26 14 -34`} fill="none" stroke={INK} strokeWidth="6" strokeLinecap="round" />
-      </g>
-      {spill && (
-        <g fill={flavor} stroke={INK} strokeWidth="4">
-          <path d={`M34 ${base - 4} q-10 30 4 46 q12 -6 6 -46 Z`} />
-          <path d={`M166 ${base - 4} q12 40 -4 58 q-12 -10 -6 -58 Z`} />
-        </g>
-      )}
-      {target !== undefined && (
-        <g>
-          <line x1="-10" x2="210" y1={base - target * H} y2={base - target * H} stroke="var(--c-wolf)" strokeWidth="6" strokeDasharray="14 10" />
-        </g>
-      )}
-    </svg>
-  );
-});
 
 /** Pointed wizard hat with a star; generic storybook style. */
 export const WizardHat = memo(function WizardHat({ color = 'var(--c-q-cir)', className }: { color?: string; className?: string }) {
@@ -102,6 +56,46 @@ export const Doodle = memo(function Doodle({ points, className, color = 'var(--c
   return (
     <svg viewBox={`0 0 ${size} ${size}`} className={className} aria-hidden>
       <path d={d} fill="none" stroke={color} strokeWidth={size / 45} strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+});
+
+const SCOOP_D = scoopPath();
+const CONE_D = conePath();
+
+/**
+ * A stacked ice-cream tower (offsets as in IcecreamState), cone at the bottom, cherry on top.
+ * minScoops keeps short towers from being drawn huge next to tall ones.
+ */
+export const IceTower = memo(function IceTower({ offs, seed = 0, minScoops = 6, className }: {
+  offs: number[]; seed?: number; minScoops?: number; className?: string;
+}) {
+  const xs = towerXs(offs);
+  const n = xs.length;
+  const minX = Math.min(-CONE_W / 2, ...xs.map(x => x - 56)) - 8;
+  const maxX = Math.max(CONE_W / 2, ...xs.map(x => x + 56)) + 8;
+  const top = scoopY(Math.max(n, minScoops) - 1) + SCOOP_H / 2 + 34;
+  const w = maxX - minX;
+  return (
+    <svg viewBox={`${minX} ${-top} ${w} ${top + 10}`} className={className} aria-hidden preserveAspectRatio="xMidYMax meet">
+      <path d={CONE_D} fill="var(--c-kraft)" stroke={INK} strokeWidth="6" strokeLinejoin="round" />
+      <g stroke="var(--c-kraft-dk)" strokeWidth="5">
+        {[-1, 0, 1].map(i => <path key={'a' + i} d={`M${i * 30 - 20} ${-CONE_H} L${i * 10 + 8} ${-30}`} />)}
+        {[-1, 0, 1].map(i => <path key={'b' + i} d={`M${i * 30 + 20} ${-CONE_H} L${i * 10 - 8} ${-30}`} />)}
+      </g>
+      <rect x={-CONE_W / 2 - 6} y={-CONE_H - 9} width={CONE_W + 12} height="18" rx="9" fill="var(--c-kraft)" stroke={INK} strokeWidth="6" />
+      {xs.map((x, i) => (
+        <g key={i} transform={`translate(${x} ${-scoopY(i)})`}>
+          <path d={SCOOP_D} fill={flavorOf(seed, i)} stroke={INK} strokeWidth="6" strokeLinejoin="round" />
+          <path d="M-26 -14 q10 -10 24 -12" fill="none" stroke="#fff" strokeOpacity=".7" strokeWidth="6" strokeLinecap="round" />
+        </g>
+      ))}
+      {n > 0 && (
+        <g transform={`translate(${xs[n - 1]} ${-scoopY(n - 1) - SCOOP_H / 2 - 6})`}>
+          <path d="M0 -6 q6 -18 20 -22" fill="none" stroke={INK} strokeWidth="5" strokeLinecap="round" />
+          <circle r="13" fill="var(--c-wolf)" stroke={INK} strokeWidth="5" />
+        </g>
+      )}
     </svg>
   );
 });

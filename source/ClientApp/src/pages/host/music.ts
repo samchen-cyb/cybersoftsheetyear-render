@@ -33,6 +33,8 @@ export function sceneFor(s: Snapshot | null): Scene | null {
       switch (g.game) {
         case 'count': return g.sub === 'flock' ? 'count' : g.sub === 'answer' ? 'think' : 'celebrate';
         case 'quiz': return g.sub === 'question' ? 'think' : 'celebrate';
+        case 'herd': return g.sub === 'question' ? 'think' : 'celebrate';
+        case 'flash': return 'wolfGreen';
         case 'race': return 'race';
         case 'shear': return 'shear';
         case 'wolf': return g.sub === 'green' ? 'wolfGreen' : g.sub === 'yellow' ? 'wolfYellow' : 'wolfRed';

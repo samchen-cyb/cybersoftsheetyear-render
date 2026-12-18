@@ -40,7 +40,7 @@ public sealed partial class GameEngine
     static string? GameOf(object? g) => g switch
     {
         CountG => "count", QuizG => "quiz", RaceG => "race", ShearG => "shear", WolfG => "wolf", LotteryG => "lottery",
-        IceG => "icecream", CircleG => "circle", DuelG => "duel", _ => null
+        IceG => "icecream", CircleG => "circle", DuelG => "duel", HerdG => "herd", FlashG => "flash", _ => null
     };
 
     // ═══════════════════════ commands ═══════════════════════
@@ -192,7 +192,7 @@ public sealed partial class GameEngine
                 _dSnap = _dAdmin = SaveDirty = true; return CommandResult.Success;
             }
         }
-        return CommandResult.Fail("未知的指令：" + type);
+        return CommandParty(type, cmd) ?? CommandResult.Fail("未知的指令：" + type);
     }
 
     static string? Str(JsonElement e, string name) =>
@@ -218,6 +218,9 @@ public sealed partial class GameEngine
                         return CommandResult.Success;
                     case QuizG q:
                         if (q.Sub == "question") QuizReveal(); else if (q.Index + 1 < Quiz.Count) QuizNext(); else EndGame();
+                        return CommandResult.Success;
+                    case HerdG h:
+                        if (h.Sub == "question") HerdReveal(); else if (h.Index + 1 < h.Questions.Count) HerdNext(); else EndGame();
                         return CommandResult.Success;
                     case LotteryG l:
                         return l.Sub == "drawing" ? CommandResult.Fail("抽獎中") : LotteryDraw();
@@ -321,13 +324,13 @@ public sealed partial class GameEngine
         _dLive = true;
     }
 
-    List<RankRow> Rows(IEnumerable<string> ids, Func<string, double> val, Func<string, string?>? detail = null)
+    List<RankRow> Rows(IEnumerable<string> ids, Func<string, double> val, Func<string, string?>? detail = null, Func<string, int[]>? art = null)
     {
         var list = new List<RankRow>();
         foreach (var id in ids)
         {
             if (list.Count >= 10) break;
-            if (Players.TryGetValue(id, out var r)) list.Add(new RankRow(list.Count + 1, r.Tag, val(id), detail?.Invoke(id)));
+            if (Players.TryGetValue(id, out var r)) list.Add(new RankRow(list.Count + 1, r.Tag, val(id), detail?.Invoke(id), art?.Invoke(id)));
         }
         return list;
     }

@@ -1,17 +1,20 @@
 namespace YearEndRanch.Game;
 
-// Ice cream, circle drawing and the magic duel (same rules as ClientApp/src/services/gameEngine.ts).
+// Ice-cream tower, circle drawing and the magic duel (same rules as ClientApp/src/services/gameEngine.ts).
 public sealed partial class GameEngine
 {
-    const double IceMaxRate = 45;   // % per second at full squeeze
+    // ice-cream tower (same numbers as ICE_* in ClientApp/src/services/IGameClient.ts)
+    const int IceCatch = 70, IceRim = 55, IceMinGapMs = 550, IceMaxScoops = 80;
+    const long IceMs = 30_000;
     const double DuelPush = 3;      // beam sensitivity: 3 × relative lead in taps per member
     public static readonly string[] DuelTeams = ["金羊學院", "藍月學院"];
     static int DuelTeamOf(int tagNo) => tagNo % 2 == 1 ? 0 : 1;
 
     sealed class IceG
     {
-        public long StartAt, EndsAt; public int Target;
-        public Dictionary<string, (double V, long At)> Amt = new(); public HashSet<string> Done = new();
+        public long StartAt, EndsAt;
+        /// <summary>each player's tower and when it reached its current height (ties go to whoever got there first)</summary>
+        public Dictionary<string, (int[] Offs, long At)> Stack = new(); public Dictionary<string, int> Peak = new();
         public Dictionary<string, (int Rank, int Pts)> Mine = new();
     }
     sealed class CircleG
@@ -28,23 +31,42 @@ public sealed partial class GameEngine
         public double Pos; public int? Winner; // 0, 1, or -1 for a draw
     }
 
-    /// <summary>Ice cream: distance from the target line; going over costs triple, over 100 % spills.</summary>
-    static double IceErr(double v, int target) => v > 100 ? double.PositiveInfinity : v <= target ? target - v : (v - target) * 3;
+    /// <summary>
+    /// Index of the first scoop that slides off, or -1 when the tower stands (port of iceTopple in IGameClient.ts).
+    /// Level k holds when the centre of mass of scoops k.. stays within ±50 of the scoop below (the cone rim: ±IceRim).
+    /// </summary>
+    public static int IceTopple(int[] offs)
+    {
+        var n = offs.Length;
+        var x = new double[n];
+        double acc = 0;
+        for (var i = 0; i < n; i++) { acc += offs[i]; x[i] = acc; }
+        var suf = new double[n + 1];
+        for (var i = n - 1; i >= 0; i--) suf[i] = suf[i + 1] + x[i];
+        for (var k = 0; k < n; k++)
+        {
+            var com = suf[k] / (n - k);
+            var support = k == 0 ? 0 : x[k - 1];
+            var half = k == 0 ? IceRim : 50;
+            if (Math.Abs(com - support) > half) return k;
+        }
+        return -1;
+    }
 
     // ═══════════════════════ player input ═══════════════════════
-    public CommandResult SubmitIcecream(string connId, double amount, bool done)
+    public CommandResult SubmitIcecream(string connId, int[]? stack)
     {
         var id = PlayerOf(connId);
         if (id == null) return CommandResult.Fail("請先進場");
-        if (_g is not IceG g || Phase.Kind != "playing") return CommandResult.Fail("現在不能擠冰淇淋");
-        if (double.IsNaN(amount) || double.IsInfinity(amount) || amount < 0) return CommandResult.Fail("數值不正確");
-        if (g.Done.Contains(id)) return CommandResult.Fail("已經交出去了");
+        if (_g is not IceG g || Phase.Kind != "playing") return CommandResult.Fail("現在不能疊冰淇淋");
+        if (stack == null || stack.Length > IceMaxScoops || stack.Any(d => Math.Abs(d) > IceCatch)) return CommandResult.Fail("冰淇淋塔格式不正確");
         var now = Now;
-        var cap = (now - g.StartAt) / 1000.0 * IceMaxRate + 3; // can't squeeze faster than the machine
-        var prev = g.Amt.TryGetValue(id, out var p) ? p.V : 0;
-        var v = Math.Round(Math.Max(prev, Math.Min(Math.Min(amount, cap), 130)), 1, MidpointRounding.AwayFromZero);
-        if (v > 0 && v != prev) g.Amt[id] = (v, now);
-        if (done && v > 0) g.Done.Add(id);
+        // the machine can't drop scoops faster than one per IceMinGapMs
+        if (stack.Length > (now - g.StartAt) / IceMinGapMs + 1) return CommandResult.Fail("疊太快了");
+        if (IceTopple(stack) >= 0) return CommandResult.Fail("這座塔站不穩");
+        var at = g.Stack.TryGetValue(id, out var prev) && prev.Offs.Length == stack.Length ? prev.At : now;
+        g.Stack[id] = (stack, at);
+        g.Peak[id] = Math.Max(g.Peak.GetValueOrDefault(id), stack.Length);
         _dSelf.Add(id); _dLive = true;
         return CommandResult.Success;
     }
@@ -86,7 +108,7 @@ public sealed partial class GameEngine
         switch (game)
         {
             case "icecream":
-                _g = new IceG { StartAt = now, EndsAt = now + 20_000, Target = 65 + Random.Shared.Next(26) };
+                _g = new IceG { StartAt = now, EndsAt = now + IceMs };
                 return true;
             case "circle":
                 _g = new CircleG { StartAt = now, EndsAt = now + 30_000 };
@@ -104,16 +126,17 @@ public sealed partial class GameEngine
                 return true;
             }
         }
-        return false;
+        return StartParty(game, now);
     }
 
     void TickFun(long now, int online)
     {
         switch (_g)
         {
-            case IceG g when now >= g.EndsAt || (g.Done.Count > 0 && g.Done.Count >= online): EndGame(); break;
+            case IceG g when now >= g.EndsAt: EndGame(); break;
             case CircleG g when now >= g.EndsAt: EndGame(); break;
             case DuelG g when now >= g.EndsAt || Math.Abs(g.Pos) >= 1: EndGame(); break;
+            default: TickParty(now, online); break;
         }
     }
 
@@ -124,14 +147,14 @@ public sealed partial class GameEngine
             case IceG g:
             {
                 var ids = IceOrder(g);
-                Award(ids.Where(id => !double.IsPositiveInfinity(IceErr(g.Amt[id].V, g.Target))).ToList(), ids, g.Mine);
+                Award(ids, g.Stack.Keys.ToList(), g.Mine);
                 return IceTop(g);
             }
             case CircleG g:
             {
                 var ids = CircleOrder(g);
                 Award(ids.Where(id => g.Best[id].Score > 0).ToList(), ids, g.Mine);
-                return CircleTop(g);
+                return CircleTop(g, art: true);
             }
             case DuelG g:
             {
@@ -146,23 +169,24 @@ public sealed partial class GameEngine
                 return DuelMvp(g, 10);
             }
         }
-        return null;
+        return EndParty();
     }
 
     // ═══════════════════════ views ═══════════════════════
+    /// <summary>Tallest tower first; same height → whoever reached it first.</summary>
     List<string> IceOrder(IceG g) =>
-        g.Amt.OrderBy(kv => IceErr(kv.Value.V, g.Target)).ThenBy(kv => kv.Value.At).Select(kv => kv.Key).ToList();
+        g.Stack.Where(kv => kv.Value.Offs.Length > 0).OrderByDescending(kv => kv.Value.Offs.Length).ThenBy(kv => kv.Value.At).Select(kv => kv.Key).ToList();
 
-    List<RankRow> IceTop(IceG g) => Rows(IceOrder(g), id => g.Amt[id].V, id =>
-    {
-        var v = g.Amt[id].V;
-        return v > 100 ? "溢出" : v < g.Target ? $"少 {g.Target - v:0.0}%" : v > g.Target ? $"多 {v - g.Target:0.0}%" : "剛好";
-    });
+    List<RankRow> IceTop(IceG g) => Rows(IceOrder(g), id => g.Stack[id].Offs.Length,
+        id => g.Peak.GetValueOrDefault(id) > g.Stack[id].Offs.Length ? $"最高曾疊到 {g.Peak[id]} 球" : null,
+        id => g.Stack[id].Offs);
+
+    int IceHighest(IceG g) => g.Stack.Count == 0 ? 0 : g.Stack.Values.Max(v => v.Offs.Length);
 
     List<string> CircleOrder(CircleG g) =>
         g.Best.OrderByDescending(kv => kv.Value.Score).ThenBy(kv => kv.Value.At).Select(kv => kv.Key).ToList();
 
-    List<RankRow> CircleTop(CircleG g) => Rows(CircleOrder(g), id => g.Best[id].Score);
+    List<RankRow> CircleTop(CircleG g, bool art = false) => Rows(CircleOrder(g), id => g.Best[id].Score, null, art ? id => g.Best[id].Points : null);
 
     object CircleBest(CircleG g) => CircleOrder(g).Where(Players.ContainsKey).Take(3)
         .Select(id => new { player = Players[id].Tag, score = g.Best[id].Score, points = g.Best[id].Points }).ToList();
@@ -175,18 +199,18 @@ public sealed partial class GameEngine
 
     object? GameStateFun(string view) => _g switch
     {
-        IceG g => new { game = "icecream", sub = "running", endsAt = g.EndsAt, target = g.Target, top10 = IceTop(g), players = g.Amt.Count, done = g.Done.Count },
+        IceG g => new { game = "icecream", sub = "running", endsAt = g.EndsAt, top10 = IceTop(g), players = g.Stack.Count, highest = IceHighest(g) },
         CircleG g => new { game = "circle", sub = "running", endsAt = g.EndsAt, top10 = CircleTop(g), best = view == "host" ? CircleBest(g) : new List<object>(), attempts = g.Attempts },
         DuelG g => new { game = "duel", sub = "running", endsAt = g.EndsAt, pos = g.Pos, teams = DuelTeamsView(g), mvp = DuelMvp(g, 5) },
-        _ => null,
+        _ => GameStateParty(view),
     };
 
     object? LiveFun() => _g switch
     {
-        IceG g => new { game = "icecream", top10 = IceTop(g), players = g.Amt.Count, done = g.Done.Count },
+        IceG g => new { game = "icecream", top10 = IceTop(g), players = g.Stack.Count, highest = IceHighest(g) },
         CircleG g => new { game = "circle", top10 = CircleTop(g), best = CircleBest(g), attempts = g.Attempts },
         DuelG g => new { game = "duel", pos = g.Pos, taps = g.Taps.ToArray(), mvp = DuelMvp(g, 5) },
-        _ => null,
+        _ => LiveParty(),
     };
 
     object? SelfFun(string id, PlayerRecord p)
@@ -196,9 +220,9 @@ public sealed partial class GameEngine
             case IceG g:
             {
                 var has = g.Mine.TryGetValue(id, out var m);
-                var v = g.Amt.TryGetValue(id, out var a) ? a.V : 0;
                 var idx = IceOrder(g).IndexOf(id);
-                return new { game = "icecream", amount = v, done = g.Done.Contains(id), bust = v > 100,
+                var stack = g.Stack.TryGetValue(id, out var st) ? st.Offs : [];
+                return new { game = "icecream", height = stack.Length, stack,
                     rank = has && m.Rank > 0 ? m.Rank : idx >= 0 ? idx + 1 : (int?)null, points = has ? m.Pts : (int?)null };
             }
             case CircleG g:
@@ -217,6 +241,6 @@ public sealed partial class GameEngine
                     won = g.Winner is null or -1 ? (bool?)null : g.Winner == team, points = has ? m.Pts : (int?)null };
             }
         }
-        return null;
+        return SelfParty(id);
     }
 }

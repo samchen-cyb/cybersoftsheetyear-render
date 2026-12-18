@@ -1,82 +1,211 @@
-// Phone pads for the newer games: ice cream, circle drawing, magic duel.
+// Phone pads for the newer games: ice-cream tower, circle drawing, magic duel.
 import { useEffect, useRef, useState } from 'react';
-import { Check, Sparkles } from 'lucide-react';
-import { useGame, useRemaining } from '../../hooks/useGame';
-import { IceCreamCone, Wand } from '../../components/svg/Fun';
+import { Sparkles } from 'lucide-react';
+import { useGame, useRemaining, useServerNow } from '../../hooks/useGame';
+import { Wand } from '../../components/svg/Fun';
 import { PaperCard, ToyButton } from '../../components/ui';
 import { haptics } from '../../lib/haptics';
 import { circleScore, resample } from '../../lib/circleScore';
-import { DUEL_TEAMS, duelTeamOf, type CircleState, type DuelState, type IcecreamState, type PlayerSelf } from '../../services/IGameClient';
+import { CONE_H, CONE_W, conePath, flavorOf, scoopPath, scoopY, towerXs } from '../../lib/iceTower';
+import { DUEL_TEAMS, ICE_CATCH, duelTeamOf, iceTopple, type CircleState, type DuelState, type IcecreamState, type PlayerSelf } from '../../services/IGameClient';
 
-function Secs({ endsAt }: { endsAt: number }) {
+export function Secs({ endsAt }: { endsAt: number }) {
   const s = Math.ceil(useRemaining(endsAt) / 1000);
   return <span className="num-tab" style={{ color: s <= 3 ? 'var(--c-wolf)' : undefined }}>剩 {s} 秒</span>;
 }
 
-// ───────────────────────────── ice cream ─────────────────────────────
-/** Squeeze speed in % per second: starts gentle, speeds up the longer you hold. */
-const squeezeRate = (heldSec: number) => Math.min(45, 10 + 35 * heldSec);
+// ───────────────────────────── ice cream tower ─────────────────────────────
+// World units: a scoop is 100 wide (see lib/iceTower). y grows upwards; the cone tip sits at y = 0.
+const FIELD = 190;          // half-width of the playfield
+const GRAVITY = 1700;       // units / s²
+const INK_HEX = '#18181B';
+const SCOOP = new Path2D(scoopPath());
+const CONE = new Path2D(conePath());
+
+/** ctx.roundRect without relying on it (older iOS Safari lacks it). */
+function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+interface Falling { x: number; y: number; vy: number; missed: boolean; flavor: string }
+interface Debris { x: number; y: number; vx: number; vy: number; rot: number; vr: number; flavor: string }
+interface Sim {
+  offs: number[]; coneX: number; falling: Falling[]; debris: Debris[]; drops: number;
+  phase: number; nextDrop: number; camY: number; last: number; over: boolean;
+  w: number; h: number; unit: number;
+}
 
 export function IcecreamPad({ state, self }: { state: IcecreamState; self: PlayerSelf }) {
   const { client } = useGame();
+  const serverNow = useServerNow();
   const mine = self.game?.game === 'icecream' ? self.game : undefined;
-  const [amount, setAmount] = useState(mine?.amount ?? 0);
-  const [holding, setHolding] = useState(false);
-  const [done, setDone] = useState(!!mine?.done);
-  const amt = useRef(amount);
-  const raf = useRef(0);
-  const locked = done || !!mine?.done;
+  const box = useRef<HTMLDivElement>(null);
+  const cvs = useRef<HTMLCanvasElement>(null);
+  const sim = useRef<Sim | null>(null);
+  const endsAt = useRef(state.endsAt);
+  endsAt.current = state.endsAt;
+  const seed = self.player.tagColor;
+  const [height, setHeight] = useState(mine?.stack.length ?? 0);
+  const [best, setBest] = useState(mine?.stack.length ?? 0);
+  const [msg, setMsg] = useState('拖曳甜筒，接住冰淇淋！');
+  const [over, setOver] = useState(false);
 
-  const press = () => {
-    if (locked || holding) return;
-    haptics.tap();
-    setHolding(true);
-    const start = performance.now();
-    let last = start;
-    const step = (now: number) => {
-      amt.current = Math.min(130, amt.current + squeezeRate((now - start) / 1000) * ((now - last) / 1000));
-      last = now;
-      setAmount(amt.current);
-      raf.current = requestAnimationFrame(step);
+  useEffect(() => {
+    const c = cvs.current!, b = box.current!;
+    const ctx = c.getContext('2d')!;
+    const S: Sim = { offs: [...(mine?.stack ?? [])], coneX: 0, falling: [], debris: [], drops: 0, phase: 0,
+      nextDrop: performance.now() + 600, camY: -40, last: performance.now(), over: false, w: 0, h: 0, unit: 1 };
+    sim.current = S;
+    if (import.meta.env.DEV) (window as unknown as { __ice?: Sim }).__ice = S; // lets the dev playtest script steer
+    const fit = () => {
+      const dpr = window.devicePixelRatio || 1;
+      S.w = b.clientWidth; S.h = b.clientHeight;
+      c.width = S.w * dpr; c.height = S.h * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      S.unit = S.w / (FIELD * 2);
     };
-    raf.current = requestAnimationFrame(step);
-  };
-  const release = () => {
-    if (!holding) return;
-    cancelAnimationFrame(raf.current);
-    setHolding(false);
-    void client.submitIcecream(Math.round(amt.current * 10) / 10, false);
-    if (amt.current > 100) haptics.warn();
-  };
-  useEffect(() => () => cancelAnimationFrame(raf.current), []);
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(b);
 
-  const bust = amount > 100;
-  const diff = amount - state.target;
+    const report = () => {
+      setHeight(S.offs.length);
+      setBest(v => Math.max(v, S.offs.length));
+      void client.submitIcecream([...S.offs]);
+    };
+    const land = (f: Falling) => {
+      const xs = towerXs(S.offs);
+      const top = S.offs.length ? xs[xs.length - 1] : 0;
+      const dx = f.x - (S.coneX + top);
+      if (Math.abs(dx) > ICE_CATCH) { f.missed = true; return false; }
+      S.offs.push(Math.round(dx));
+      const k = iceTopple(S.offs);
+      if (k < 0) {
+        haptics.tap();
+        setMsg(S.offs.length % 5 === 0 ? `${S.offs.length} 球了，繼續！` : Math.abs(dx) < 12 ? '正中央！' : '接到了！');
+      } else {
+        // everything from scoop k up slides off, towards the side it was leaning
+        const all = towerXs(S.offs);
+        const support = k === 0 ? 0 : all[k - 1];
+        const com = all.slice(k).reduce((a, x) => a + x, 0) / (all.length - k);
+        const dir = com >= support ? 1 : -1;
+        for (let i = k; i < all.length; i++) {
+          S.debris.push({ x: S.coneX + all[i], y: scoopY(i), vx: dir * (110 + Math.random() * 120), vy: 160 + Math.random() * 160,
+            rot: 0, vr: dir * (2 + Math.random() * 3), flavor: flavorOf(seed, i) });
+        }
+        const lost = all.length - k;
+        S.offs.splice(k);
+        haptics.warn();
+        setMsg(`疊歪了，倒了 ${lost} 球！`);
+      }
+      report();
+      return true;
+    };
+
+    let raf = 0;
+    const step = (now: number) => {
+      const dt = Math.min(0.05, (now - S.last) / 1000);
+      S.last = now;
+      const { unit, w, h } = S;
+      const VH = h / unit;
+      const n = S.offs.length;
+      if (!S.over && serverNow() >= endsAt.current) { S.over = true; setOver(true); setMsg('時間到！看大螢幕'); }
+
+      // camera keeps the top of the tower a little below the middle
+      const camT = Math.max(-40, scoopY(n) - VH * 0.52);
+      S.camY += (camT - S.camY) * Math.min(1, dt * 4);
+      const sy = (y: number) => h - (y - S.camY) * unit;
+      const sx = (x: number) => (x + FIELD) * unit;
+
+      // the machine sweeps faster the higher you go
+      S.phase += dt * Math.min(3.4, 1.25 + n * 0.08);
+      const mx = (FIELD - 70) * Math.sin(S.phase);
+      const my = S.camY + VH - 46;
+      if (!S.over && now >= S.nextDrop) {
+        S.falling.push({ x: mx, y: my - 44, vy: -60, missed: false, flavor: flavorOf(seed, n) });
+        S.drops++;
+        S.nextDrop = now + Math.max(720, 1250 - n * 26);
+      }
+      for (const f of S.falling) {
+        f.vy -= GRAVITY * dt; f.y += f.vy * dt;
+        if (!f.missed && f.y <= scoopY(S.offs.length)) {
+          f.flavor = flavorOf(seed, S.offs.length);
+          if (land(f)) f.y = -1e9; // consumed
+        }
+      }
+      S.falling = S.falling.filter(f => f.y > S.camY - 200);
+      for (const d of S.debris) { d.vy -= GRAVITY * dt; d.x += d.vx * dt; d.y += d.vy * dt; d.rot += d.vr * dt; }
+      S.debris = S.debris.filter(d => d.y > S.camY - 300);
+
+      // ── draw
+      ctx.clearRect(0, 0, w, h);
+      ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+      // height marks every 5 scoops
+      ctx.font = `900 ${Math.max(12, 15 * unit * 1.1)}px "Noto Sans TC", sans-serif`;
+      for (let lv = 5; lv <= 80; lv += 5) {
+        const y = sy(scoopY(lv - 1));
+        if (y < -20 || y > h + 20) continue;
+        ctx.strokeStyle = 'rgba(24,24,27,.18)'; ctx.lineWidth = 2; ctx.setLineDash([8, 8]);
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); ctx.setLineDash([]);
+        ctx.fillStyle = 'rgba(24,24,27,.45)'; ctx.fillText(`${lv} 球`, 8, y - 6);
+      }
+      const shape = (path: Path2D, x: number, y: number, fill: string, rot = 0) => {
+        ctx.save(); ctx.translate(sx(x), sy(y)); ctx.rotate(rot); ctx.scale(unit, unit);
+        ctx.fillStyle = fill; ctx.fill(path);
+        ctx.lineWidth = 6; ctx.strokeStyle = INK_HEX; ctx.stroke(path);
+        ctx.restore();
+      };
+      // cone + tower
+      shape(CONE, S.coneX, 0, '#C98F57');
+      ctx.save(); ctx.translate(sx(S.coneX), sy(CONE_H)); ctx.scale(unit, unit);
+      ctx.fillStyle = '#C98F57'; ctx.strokeStyle = INK_HEX; ctx.lineWidth = 6;
+      roundRect(ctx, -CONE_W / 2 - 6, -9, CONE_W + 12, 18, 9); ctx.fill(); ctx.stroke();
+      ctx.restore();
+      const xs = towerXs(S.offs);
+      xs.forEach((x, i) => shape(SCOOP, S.coneX + x, scoopY(i), flavorOf(seed, i)));
+      // a falling scoop already wears the flavour it will have once it lands
+      for (const f of S.falling) shape(SCOOP, f.x, f.y, f.missed ? f.flavor : flavorOf(seed, S.offs.length));
+      for (const d of S.debris) shape(SCOOP, d.x, d.y, d.flavor, d.rot);
+      // machine on its rail
+      const ry = sy(my + 34);
+      ctx.strokeStyle = INK_HEX; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(0, ry); ctx.lineTo(w, ry); ctx.stroke();
+      ctx.save(); ctx.translate(sx(mx), sy(my)); ctx.scale(unit, unit);
+      ctx.fillStyle = '#F7B7C8'; ctx.strokeStyle = INK_HEX; ctx.lineWidth = 6;
+      roundRect(ctx, -52, -46, 104, 64, 14); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#FAF6EE'; ctx.beginPath(); ctx.moveTo(-18, 18); ctx.lineTo(18, 18); ctx.lineTo(0, 44); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = INK_HEX; ctx.beginPath(); ctx.arc(-22, -16, 6, 0, Math.PI * 2); ctx.arc(22, -16, 6, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => { cancelAnimationFrame(raf); ro.disconnect(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const drag = (e: React.PointerEvent) => {
+    const S = sim.current;
+    if (!S || S.over) return;
+    const r = cvs.current!.getBoundingClientRect();
+    S.coneX = Math.max(-FIELD + 64, Math.min(FIELD - 64, (e.clientX - r.left) / S.unit - FIELD));
+  };
+
   return (
     <>
       <PaperCard className="p-4">
         <div className="flex items-baseline justify-between">
-          <span className="text-fs-lg">目標線 <span className="num-tab font-black" style={{ color: 'var(--c-wolf)' }}>{state.target}%</span></span>
+          <span className="text-fs-lg">已疊 <span className="num-tab text-fs-xl font-black">{height}</span> 球{best > height ? <span className="text-fs-sm text-on-soft">（最高 {best}）</span> : null}</span>
           <Secs endsAt={state.endsAt} />
         </div>
-        <p className="mt-1 text-fs-base font-black" role="status">
-          {bust ? '溢出來了！這一杯不算分' : amount === 0 ? '按住下面的按鈕開始擠' : `${amount.toFixed(1)}%，${diff < 0 ? `還差 ${(-diff).toFixed(1)}%` : diff === 0 ? '剛剛好！' : `超過 ${diff.toFixed(1)}%（扣分加倍）`}`}
-        </p>
+        <p className="mt-1 text-fs-base font-black" role="status">{msg}</p>
       </PaperCard>
-      <div className="flex min-h-0 flex-1 items-end justify-center">
-        <IceCreamCone fill={amount / 100} target={state.target / 100} className="h-full max-h-[42dvh]" />
-      </div>
-      <div className="grid grid-cols-[1fr_auto] gap-3">
-        <ToyButton tone={locked ? 'paper' : 'gold'} disabled={locked} data-pressed={holding}
-          className="touch-none py-7 text-fs-2xl font-black" aria-label="按住擠冰淇淋"
-          onPointerDown={e => { try { (e.currentTarget as Element).setPointerCapture(e.pointerId); } catch { /* synthetic */ } press(); }}
-          onPointerUp={release} onPointerCancel={release} onContextMenu={e => e.preventDefault()}>
-          {locked ? '已交出' : holding ? '擠擠擠…' : '按住擠'}
-        </ToyButton>
-        <ToyButton tone="grass" disabled={locked || holding || amount === 0} className="flex items-center gap-2 px-5 text-fs-lg font-black"
-          onClick={() => { setDone(true); haptics.tap(); void client.submitIcecream(Math.round(amt.current * 10) / 10, true); }}>
-          <Check className="size-6" strokeWidth={3} />完成
-        </ToyButton>
+      <div ref={box} className="paper relative min-h-0 flex-1 overflow-hidden" style={{ opacity: over ? 0.75 : 1 }}>
+        <canvas ref={cvs} className="absolute inset-0 h-full w-full touch-none" aria-label="拖曳甜筒接冰淇淋"
+          onPointerDown={e => { try { (e.currentTarget as Element).setPointerCapture(e.pointerId); } catch { /* synthetic */ } drag(e); }}
+          onPointerMove={e => { if (e.buttons || e.pointerType === 'touch') drag(e); }} />
       </div>
     </>
   );

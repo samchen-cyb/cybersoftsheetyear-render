@@ -5,7 +5,7 @@ namespace YearEndRanch.Game;
 public static class Games
 {
     /// <summary>Every game the engine knows, in the order of the default lineup.</summary>
-    public static readonly string[] Order = ["count", "quiz", "icecream", "race", "circle", "shear", "duel", "wolf", "lottery"];
+    public static readonly string[] Order = ["count", "quiz", "herd", "icecream", "flash", "race", "circle", "shear", "duel", "wolf", "lottery"];
     public static bool IsValid(string? g) => g != null && Array.IndexOf(Order, g) >= 0;
 }
 
@@ -21,7 +21,8 @@ public sealed class Stage
 
 public sealed record PlayerTag(string Id, string Nickname, string EmpNo, int TagNo, int TagColor);
 
-public sealed record RankRow(int Rank, PlayerTag Player, double Value, string? Detail = null);
+/// <summary>Art: the player's work for games that show it on the results screen (circle stroke, ice-cream tower).</summary>
+public sealed record RankRow(int Rank, PlayerTag Player, double Value, string? Detail = null, int[]? Art = null);
 
 public sealed class QuizQuestion
 {
@@ -29,6 +30,14 @@ public sealed class QuizQuestion
     public string Text { get; set; } = "";
     public string[] Options { get; set; } = ["", "", "", ""];
     public int Answer { get; set; }
+}
+
+/// <summary>羊群心理學題目：2～4 個選項，沒有標準答案，多數決。</summary>
+public sealed class HerdQuestion
+{
+    public string Id { get; set; } = "";
+    public string Text { get; set; } = "";
+    public string[] Options { get; set; } = ["", ""];
 }
 
 public sealed record LotteryWin(PlayerTag Player, string Prize, long At);
@@ -78,6 +87,7 @@ public sealed class SavedState
 {
     public List<PlayerRecord> Players { get; set; } = [];
     public List<QuizQuestion> Quiz { get; set; } = [];
+    public List<HerdQuestion>? Herd { get; set; }
     public List<LotteryWin> Winners { get; set; } = [];
     public List<string> Finalists { get; set; } = [];
     public List<string> Completed { get; set; } = [];   // stage ids

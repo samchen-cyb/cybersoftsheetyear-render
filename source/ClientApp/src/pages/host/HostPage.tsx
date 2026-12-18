@@ -19,6 +19,8 @@ import { LotteryStage } from './games/LotteryStage';
 import { IcecreamStage } from './games/IcecreamStage';
 import { CircleStage } from './games/CircleStage';
 import { DuelStage } from './games/DuelStage';
+import { HerdStage } from './games/HerdStage';
+import { FlashStage } from './games/FlashStage';
 
 /**
  * Stage view. The forest-green stage fills the whole screen at any aspect ratio; the content box is
@@ -172,6 +174,8 @@ function Stage() {
         : g.game === 'icecream' ? <IcecreamStage state={g} />
         : g.game === 'circle' ? <CircleStage state={g} />
         : g.game === 'duel' ? <DuelStage state={g} />
+        : g.game === 'herd' ? <HerdStage state={g} />
+        : g.game === 'flash' ? <FlashStage state={g} />
         : <LotteryStage state={g} />;
       break;
     }

@@ -10,6 +10,8 @@ import { PaperCard, StatusLight, Ticker, ToyButton } from '../../components/ui';
 import { RULES } from '../../lib/rules';
 import { GAME_NAMES, stageOf, type Choice, type GameId, type PlayerSelf, type Snapshot } from '../../services/IGameClient';
 import { CirclePad, DuelPad, IcecreamPad } from './FunPads';
+import { FlashPad, HerdPad } from './PartyPads';
+import { IceTower } from '../../components/svg/Fun';
 
 export default function PlayPage() {
   const { status, snapshot, self, needsJoin } = useGame();
@@ -188,12 +190,16 @@ function RoundResult({ game, self }: { game: GameId; self: PlayerSelf }) {
     <div className="flex flex-1 flex-col items-center justify-center gap-4 text-center">
       <p className="text-fs-lg">{useStageName(game)} 結束</p>
       {g?.game === 'duel' && g.won !== undefined && <p className="text-fs-xl font-black">{g.won ? '你的學院獲勝！' : '這次對方贏了'}</p>}
+      {g?.game === 'icecream' && g.stack.length > 0 && <IceTower offs={g.stack} seed={self.player.tagColor} className="h-[34dvh] w-full" />}
+      {g?.game === 'flash' && g.avg !== undefined && <p className="text-fs-lg">平均 <span className="num-tab font-black">{g.avg}</span> ms</p>}
       {top10 ? (
         <div className="paper w-full p-6" style={{ background: 'var(--c-gold)', animation: 'gold-glow 1.6s infinite' }}>
           <p className="text-fs-lg">本局第</p>
           <p className="num-big text-fs-hero">{rank}</p>
           <p className="text-fs-lg">名，+{pts ?? 0} 分</p>
         </div>
+      ) : g?.game === 'herd' ? (
+        <p className="text-fs-xl font-black">{g.herdTotal ? `跟對羊群 ${g.herdTotal / 20} 題，共 +${g.herdTotal} 分` : '這次都是少數派'}</p>
       ) : (
         <p className="text-fs-xl font-black">{pts ? `+${pts} 分` : '看大螢幕的前 10 名'}</p>
       )}
@@ -225,6 +231,8 @@ function Playing({ snapshot, self }: { snapshot: Snapshot; self: PlayerSelf }) {
     case 'icecream': return <IcecreamPad state={g} self={self} />;
     case 'circle': return <CirclePad state={g} self={self} />;
     case 'duel': return <DuelPad state={g} self={self} />;
+    case 'herd': return <HerdPad state={g} self={self} />;
+    case 'flash': return <FlashPad state={g} self={self} />;
   }
 }
 

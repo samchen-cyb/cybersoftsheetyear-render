@@ -285,6 +285,7 @@ public sealed partial class GameEngine
             players = Players.Values.OrderBy(r => ranks[r.Tag.Id]).ThenBy(r => r.JoinedAt)
                 .Select(r => new { player = r.Tag, totalScore = r.TotalScore, rank = ranks[r.Tag.Id], online = online.Contains(r.Tag.Id), finalist = Finalists.Contains(r.Tag.Id) }).ToList(),
             quiz = Quiz,
+            herd = Herd,
             winners = Enumerable.Reverse(_winners).ToList(),
             lottery = _lottery,
         };
@@ -293,7 +294,7 @@ public sealed partial class GameEngine
     // ═══════════════════════ persistence ═══════════════════════
     public SavedState Save() => new()
     {
-        Players = Players.Values.ToList(), Quiz = Quiz, Winners = _winners, Finalists = Finalists.ToList(), Completed = _completed.ToList(),
+        Players = Players.Values.ToList(), Quiz = Quiz, Herd = Herd, Winners = _winners, Finalists = Finalists.ToList(), Completed = _completed.ToList(),
         Stages = _stages, Current = _current,
         RoomCode = RoomCode, Options = _options, Lottery = _lottery, TagSeq = _tagSeq, PrevRanks = _prevRanks,
         Phase = Phase.Kind is "playing" or "countdown" ? Phase.Rules(Phase.Game!) : Phase,
@@ -304,6 +305,7 @@ public sealed partial class GameEngine
         Players.Clear(); _byToken.Clear(); _byEmp.Clear();
         foreach (var r in s.Players) { Players[r.Tag.Id] = r; _byToken[r.Token] = r.Tag.Id; _byEmp[r.Tag.EmpNo] = r.Tag.Id; }
         if (s.Quiz.Count > 0) Quiz = s.Quiz;
+        if (s.Herd is { Count: > 0 }) Herd = s.Herd;
         _winners = s.Winners; Finalists = s.Finalists.ToHashSet(); _completed = s.Completed.ToHashSet();
         // older saves had no lineup: the default lineup's ids equal the game ids they stored
         _stages = s.Stages is { Count: > 0 } ? s.Stages : Stage.Defaults();
