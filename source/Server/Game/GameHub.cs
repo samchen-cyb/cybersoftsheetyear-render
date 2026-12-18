@@ -66,7 +66,7 @@ public sealed class GameHub(GameEngine engine, IConfiguration cfg, ILogger<GameH
     public void WolfHold(bool holding, long clientTs) { lock (engine.Gate) engine.WolfHold(Context.ConnectionId, holding); }
     public CommandResult AnswerHerd(int index, int choice) { lock (engine.Gate) return engine.AnswerHerd(Context.ConnectionId, index, choice); }
     public CommandResult SubmitFlash(int round, int ms) { lock (engine.Gate) return engine.SubmitFlash(Context.ConnectionId, round, ms); }
-    public CommandResult SubmitIcecream(int[] stack) { lock (engine.Gate) return engine.SubmitIcecream(Context.ConnectionId, stack); }
+    public CommandResult SubmitIcecream(int[] rings, bool fallen) { lock (engine.Gate) return engine.SubmitIcecream(Context.ConnectionId, rings, fallen); }
     public CommandResult SubmitCircle(double[] points) { lock (engine.Gate) return engine.SubmitCircle(Context.ConnectionId, points); }
 
     public async Task<object> AdminLogin(string pin)

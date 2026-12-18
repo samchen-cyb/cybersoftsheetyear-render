@@ -48,18 +48,28 @@ const rand = (a, b) => a + Math.random() * (b - a);
 const pick = n => Math.floor(Math.random() * n);
 const gauss = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
 
-/** Same rule as iceTopple() in ClientApp/src/services/IGameClient.ts. */
-function iceTopple(offs) {
-  const n = offs.length, x = [];
-  let acc = 0;
-  for (const d of offs) { acc += d; x.push(acc); }
-  const suf = new Array(n + 1).fill(0);
-  for (let i = n - 1; i >= 0; i--) suf[i] = suf[i + 1] + x[i];
-  for (let k = 0; k < n; k++) {
-    const com = suf[k] / (n - k), support = k === 0 ? 0 : x[k - 1], half = k === 0 ? 55 : 50;
-    if (Math.abs(com - support) > half) return k;
+/** Same rule as iceStands() in IGameClient.ts (soft-serve swirl, rings as [c0, w0, c1, w1, …]). */
+function swirlStands(r) {
+  const n = r.length / 2, sw = new Array(n + 1).fill(0), swc = new Array(n + 1).fill(0);
+  for (let i = n - 1; i >= 0; i--) { sw[i] = sw[i + 1] + r[2 * i + 1]; swc[i] = swc[i + 1] + r[2 * i + 1] * r[2 * i]; }
+  for (let k = -1; k < n - 1; k++) {
+    const com = swc[k + 1] / sw[k + 1], c = k < 0 ? 0 : r[2 * k], half = k < 0 ? 62 : r[2 * k + 1] / 2;
+    if (Math.abs(com - c) > half) return false;
+    if (k >= 0 && (n - 1 - k) * 18 > 4 * r[2 * k + 1]) return false;
   }
-  return -1;
+  return true;
+}
+
+/** Same as botNextRing() in ClientApp/src/services/swirlBot.ts. */
+function nextRing(rings, skill) {
+  const n = rings.length / 2;
+  const supC = n ? rings[2 * n - 2] : 0, supHalf = n ? rings[2 * n - 1] / 2 : 62, prevW = n ? rings[2 * n - 1] : 0;
+  const wantW = n === 0 ? 120 + Math.random() * 40 : prevW - (2 + Math.random() * 7) * (1.4 - skill) * 1.6;
+  const w = Math.round(Math.max(22, Math.min(wantW, 2 * supHalf + 44)));
+  const c = Math.round(Math.max(supC - supHalf, Math.min(supC + supHalf, supC + gauss() * (1.3 - skill) * 14)));
+  const next = [...rings, c, w];
+  const ms = (Math.max(0.8 * (w - 22), 26.4) / 70) * 1000 * (1.15 + Math.random() * 0.4);
+  return swirlStands(next) ? { rings: next, ms, fallen: false } : { rings, ms, fallen: true };
 }
 
 function circlePoints(skill) {
@@ -188,22 +198,20 @@ class Bot {
         break;
       }
       case 'icecream':
-        if (typeof g.target === 'number') {
+        if (g.swirl) {
+          // soft-serve swirl: pipe a ring at a time until it falls or time runs out
+          if (this.mem.get('fallen') || now + this.offset >= g.endsAt) break;
+          once('sw' + (this.mem.get('swN') ?? 0), this.mem.get('swWait') ?? rand(1500, 4000), () => {
+            const rings = this.mem.get('rings') ?? [];
+            const r = nextRing(rings, this.skill);
+            this.mem.set('swN', (this.mem.get('swN') ?? 0) + 1);
+            this.mem.set('swWait', r.ms);
+            if (r.fallen) this.mem.set('fallen', true); else this.mem.set('rings', r.rings);
+            this.invoke('SubmitIcecream', r.rings, r.fallen);
+          });
+        } else if (typeof g.target === 'number') {
           // older build: squeeze to the target line and hand it in
           once('ice', rand(3000, 15000), () => this.invoke('SubmitIcecream', Math.max(5, g.target + (Math.random() - 0.45) * 30 * (1.2 - this.skill)), true));
-        } else if (now + this.offset < g.endsAt) {
-          // tower build: a scoop every ~1.1 s, wobble shrinks with skill, topples like the phone does
-          once('ice' + (this.mem.get('iceN') ?? 0), rand(950, 1500), () => {
-            const offs = this.mem.get('stack') ?? [];
-            this.mem.set('iceN', (this.mem.get('iceN') ?? 0) + 1);
-            const dx = Math.round(gauss() * (1.2 - this.skill) * 38);
-            if (Math.abs(dx) > 70) return; // missed the cone
-            offs.push(dx);
-            const k = iceTopple(offs);
-            if (k >= 0) offs.splice(k);
-            this.mem.set('stack', offs);
-            this.invoke('SubmitIcecream', [...offs]);
-          });
         }
         break;
       case 'circle': {

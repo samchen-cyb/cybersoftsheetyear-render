@@ -1,9 +1,7 @@
 // Simulated players for mock previews, so the host walls, lanes and pen have life.
 import type { GameEngine } from './gameEngine';
-import { ICE_CATCH, iceTopple, type Choice } from './IGameClient';
-
-/** standard normal, Box–Muller */
-const gauss = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
+import { type Choice } from './IGameClient';
+import { botNextRing } from './swirlBot';
 
 const SURNAMES = '陳林黃張李王吳劉蔡楊許鄭謝郭洪曾邱廖賴周';
 const GIVEN = ['怡君', '志豪', '雅婷', '家豪', '淑芬', '建宏', '佳穎', '宗翰', '惠雯', '俊傑', '雅雯', '冠廷', '詩涵', '承恩', '欣怡', '柏翰'];
@@ -88,17 +86,15 @@ export class MockBots {
           break;
         }
         case 'icecream': {
-          // stack a scoop every ~1.1 s with a wobble that shrinks with skill; topple like the phone does
-          const at = b.plan.get('ice') ?? b.plan.set('ice', now + 1200 + Math.random() * 1500).get('ice')!;
+          // pipe one ring at a time, wide at the bottom and narrowing, wobble shrinks with skill
+          const at = b.plan.get('ice') ?? b.plan.set('ice', now + 1500 + Math.random() * 2500).get('ice')!;
           if (now < at || now >= g.endsAt) break;
-          b.plan.set('ice', now + 950 + Math.random() * 500);
-          const offs = [...(g.stack.get(b.id)?.offs ?? [])];
-          const dx = Math.round(gauss() * (1.2 - b.skill) * 38);
-          if (Math.abs(dx) > ICE_CATCH) break; // missed the cone
-          offs.push(dx);
-          const k = iceTopple(offs);
-          if (k >= 0) offs.splice(k);
-          e.submitIcecream(b.conn, offs);
+          const sw = g.swirls.get(b.id);
+          if (sw?.fallen) break;
+          const rings = sw?.rings ?? [];
+          const next = botNextRing(rings, b.skill);
+          if (next.fallen) e.submitIcecream(b.conn, rings, true);
+          else { e.submitIcecream(b.conn, next.rings, false); b.plan.set('ice', now + next.ms); }
           break;
         }
         case 'herd': {

@@ -3,7 +3,7 @@ import { Sheep, type SheepPose } from '../components/svg/Sheep';
 import { GiantSheep } from '../components/svg/GiantSheep';
 import { WolfHead, WolfRunner } from '../components/svg/Wolf';
 import { Bush, EarTag, Fence, FinishRibbon, QuizShape, RoundPen, Scissors } from '../components/svg/Props';
-import { IceTower } from '../components/svg/Fun';
+import { SoftServe } from '../components/svg/Fun';
 
 /** /dev/svg — every character and prop on one sheet for design review. */
 export default function DevSvg() {
@@ -45,7 +45,7 @@ export default function DevSvg() {
           <EarTag color={2} no={128} className="w-14" />
         </div>
         <div className="paper col-span-3 flex items-end gap-6 p-4">
-          {[[], [0, 20, -15], [0, 10, 25, 30, -20, -10, 5, 15]].map((o, i) => <IceTower key={i} offs={o} seed={i * 2} className="h-56" />)}
+          {[[], [0, 140, 4, 120, -2, 100, 6, 80, 2, 60, 0, 40], [10, 150, 18, 120, 30, 90]].map((o, i) => <SoftServe key={i} rings={o} tagColor={i * 2 + 1} className="h-56" />)}
         </div>
       </section>
     </div>

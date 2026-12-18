@@ -1,7 +1,7 @@
 // Authoritative game engine used by the mock client (one leader tab runs it).
 // Server/Game/GameEngine.cs implements the same rules for production.
 import {
-  CONFIRM_TOKEN, DUEL_TEAMS, GAME_ORDER, ICE_CATCH, ICE_MAX_SCOOPS, ICE_MIN_GAP_MS, duelTeamOf, iceTopple,
+  CONFIRM_TOKEN, DUEL_TEAMS, GAME_ORDER, ICE_FLOW, ICE_MAX_RINGS, ICE_RIM, ICE_ROPE, duelTeamOf, iceRopeFor, iceStands,
   type AdminCommand, type HerdQuestion, type CircleBest, type Stage, type TapGame, type AdminState, type Choice, type CommandResult, type GameId, type GameState, type Jump,
   type LivePatch, type LotteryWin, type Phase, type PlayerSelf, type PlayerTag, type QuizQuestion, type RankRow,
   type RegisterResult, type Role, type SelfGame, type ServerEvents, type Snapshot, type TagColor, type WolfRunner,
@@ -50,7 +50,7 @@ type WolfG = { game: 'wolf'; sub: 'green' | 'yellow' | 'red'; lightStart: number
 type LotteryG = { game: 'lottery'; sub: 'pen' | 'drawing' | 'winner'; revealAt?: number; winners: string[] };
 type Mine = Map<string, { rank: number; pts: number }>;
 type IceG = { game: 'icecream'; startAt: number; endsAt: number;
-  stack: Map<string, { offs: number[]; at: number }>; peak: Map<string, number>; mine: Mine };
+  swirls: Map<string, { rings: number[]; at: number; fallen: boolean }>; mine: Mine };
 type HerdG = { game: 'herd'; questions: HerdQuestion[]; sub: 'question' | 'reveal'; index: number; qStart: number; endsAt?: number;
   answers: Map<string, { c: number; ms: number }>; totals: Map<string, number>; totalMs: Map<string, number>;
   lastPts: Map<string, number>; dist: number[]; majority: number[] };
@@ -67,6 +67,21 @@ const flashScore = (t: number[]) => {
   const v = t.map(x => (x > 0 ? x : FLASH_MISS_MS)).sort((a, b) => a - b).slice(0, FLASH_BEST_OF);
   return v.reduce((a, b) => a + b, 0) / v.length;
 };
+/** Why a reported swirl can't be real, or null. */
+function iceInvalid(rings: number[], elapsedMs: number): string | null {
+  if (!Array.isArray(rings) || rings.length % 2 || rings.length / 2 > ICE_MAX_RINGS || rings.some(v => !Number.isInteger(v))) return '冰淇淋格式不正確';
+  let rope = 0;
+  for (let i = 0; i < rings.length / 2; i++) {
+    const c = rings[2 * i], w = rings[2 * i + 1];
+    const supC = i ? rings[2 * i - 2] : 0, supHalf = i ? rings[2 * i - 1] / 2 : ICE_RIM;
+    // the rope only lands on what is below it, so a ring sits over its support
+    if (w < ICE_ROPE || w > 2 * supHalf + 2 * ICE_ROPE || Math.abs(c - supC) > supHalf + ICE_ROPE / 2) return '冰淇淋格式不正確';
+    rope += iceRopeFor(w);
+  }
+  if (rope > ICE_FLOW * (elapsedMs / 1000) * 1.1 + 60) return '擠太快了';
+  if (!iceStands(rings)) return '這一圈站不穩';
+  return null;
+}
 const flashBest = (t: number[]) => { const v = t.filter(x => x > 0); return v.length ? Math.min(...v) : 0; };
 
 export interface EngineSave {
@@ -243,19 +258,19 @@ export class GameEngine {
     return ok();
   }
 
-  submitIcecream(connId: string, stack: number[]): CommandResult {
+  submitIcecream(connId: string, rings: number[], fallen: boolean): CommandResult {
     const id = this.playerOf(connId);
     const g = this.g;
     if (!id) return fail('請先進場');
-    if (g?.game !== 'icecream' || this.phase.kind !== 'playing') return fail('現在不能疊冰淇淋');
-    if (!Array.isArray(stack) || stack.length > ICE_MAX_SCOOPS || stack.some(d => !Number.isInteger(d) || Math.abs(d) > ICE_CATCH)) return fail('冰淇淋塔格式不正確');
+    if (g?.game !== 'icecream' || this.phase.kind !== 'playing') return fail('現在不能擠冰淇淋');
+    const prev = g.swirls.get(id);
+    if (prev?.fallen) return fail('已經倒了');
     const now = Date.now();
-    // the machine can't drop scoops faster than one per ICE_MIN_GAP_MS
-    if (stack.length > Math.floor((now - g.startAt) / ICE_MIN_GAP_MS) + 1) return fail('疊太快了');
-    if (iceTopple(stack) >= 0) return fail('這座塔站不穩');
-    const prev = g.stack.get(id);
-    g.stack.set(id, { offs: [...stack], at: prev && prev.offs.length === stack.length ? prev.at : now });
-    g.peak.set(id, Math.max(g.peak.get(id) ?? 0, stack.length));
+    const bad = iceInvalid(rings, now - g.startAt);
+    if (bad) return fail(bad);
+    // a swirl only grows; when it falls the phone sends the last standing swirl
+    if (prev && rings.length < prev.rings.length) return fail('冰淇淋格式不正確');
+    g.swirls.set(id, { rings: [...rings], at: prev && prev.rings.length === rings.length ? prev.at : now, fallen: !!fallen });
     this.dSelf.add(id); this.dLive = true;
     return ok();
   }
@@ -583,7 +598,7 @@ export class GameEngine {
         this.g = { game: 'lottery', sub: 'pen', winners: [] };
         break;
       case 'icecream':
-        this.g = { game: 'icecream', startAt: now, endsAt: now + ICE_MS, stack: new Map(), peak: new Map(), mine: new Map() };
+        this.g = { game: 'icecream', startAt: now, endsAt: now + ICE_MS, swirls: new Map(), mine: new Map() };
         break;
       case 'herd':
         this.g = { game: 'herd', questions: structuredClone(this.herd), sub: 'question', index: -1, qStart: 0, answers: new Map(),
@@ -654,7 +669,7 @@ export class GameEngine {
         return;
       case 'icecream': {
         const ids = this.iceOrder(g);
-        this.award('icecream', ids, [...g.stack.keys()], g.mine);
+        this.award('icecream', ids, [...g.swirls.keys()], g.mine);
         top10 = this.iceTop(g);
         break;
       }
@@ -852,18 +867,19 @@ export class GameEngine {
   }
 
   // ── ice cream
-  /** Tallest tower first; same height → whoever reached it first. */
+  /** Most rings first; same count → whoever got there first. */
   private iceOrder(g: IceG): string[] {
-    return [...g.stack.entries()].filter(e => e[1].offs.length > 0)
-      .sort((a, b) => b[1].offs.length - a[1].offs.length || a[1].at - b[1].at).map(e => e[0]);
+    return [...g.swirls.entries()].filter(e => e[1].rings.length > 0)
+      .sort((a, b) => b[1].rings.length - a[1].rings.length || a[1].at - b[1].at).map(e => e[0]);
   }
   private iceTop(g: IceG): RankRow[] {
     return this.iceOrder(g).slice(0, 10).flatMap((id, i) => {
-      const t = this.players.get(id)?.tag; const s = g.stack.get(id)!; const peak = g.peak.get(id) ?? 0;
-      return t ? [{ rank: i + 1, player: t, value: s.offs.length, detail: peak > s.offs.length ? `最高曾疊到 ${peak} 球` : undefined, art: [...s.offs] }] : [];
+      const t = this.players.get(id)?.tag; const s = g.swirls.get(id)!;
+      return t ? [{ rank: i + 1, player: t, value: s.rings.length / 2, detail: s.fallen ? '倒了' : undefined, art: [...s.rings] }] : [];
     });
   }
-  private iceHighest(g: IceG) { let m = 0; for (const s of g.stack.values()) m = Math.max(m, s.offs.length); return m; }
+  private iceHighest(g: IceG) { let m = 0; for (const s of g.swirls.values()) m = Math.max(m, s.rings.length / 2); return m; }
+  private iceFallen(g: IceG) { let n = 0; for (const s of g.swirls.values()) if (s.fallen) n++; return n; }
 
   // ── circle
   private circleOrder(g: CircleG): string[] {
@@ -953,9 +969,14 @@ export class GameEngine {
           break;
         case 'shear':
         case 'circle':
-        case 'icecream':
           if (now >= g.endsAt) this.endGame();
           break;
+        case 'icecream': {
+          // everyone's swirl fell: no need to wait out the clock
+          const fallen = this.iceFallen(g);
+          if (now >= g.endsAt || (fallen > 0 && fallen >= online)) this.endGame();
+          break;
+        }
         case 'herd':
           if (g.sub === 'question' && (now >= (g.endsAt ?? 0) || (g.answers.size > 0 && g.answers.size >= online))) this.herdReveal();
           break;
@@ -1094,7 +1115,7 @@ export class GameEngine {
         return { game: 'wolf', sub: g.sub, lightEndsAt: g.lightEndsAt, round: g.round, alive: g.alive.size,
           participants: g.participants.size, finalistsTarget: g.target, caught: this.tagsOf(g.caughtRecent), front: host ? this.wolfFront(g) : [] };
       case 'icecream':
-        return { game: 'icecream', sub: 'running', endsAt: g.endsAt, top10: this.iceTop(g), players: g.stack.size, highest: this.iceHighest(g) };
+        return { game: 'icecream', sub: 'running', swirl: true, endsAt: g.endsAt, top10: this.iceTop(g), players: g.swirls.size, fallen: this.iceFallen(g), highest: this.iceHighest(g) };
       case 'herd': {
         const q = g.questions[g.index];
         return { game: 'herd', sub: g.sub, index: g.index, total: g.questions.length, endsAt: g.endsAt, timeLimit: HERD_MS,
@@ -1133,7 +1154,7 @@ export class GameEngine {
       case 'race': return { game: 'race', lanes: this.raceLanes(g), finishers: g.order.length, participants: [...g.counts.values()].filter(c => c > 0).length };
       case 'shear': return { game: 'shear', totalSnips: g.total, top10: this.shearTop(g) };
       case 'wolf': return { game: 'wolf', alive: g.alive.size, front: this.wolfFront(g) };
-      case 'icecream': return { game: 'icecream', top10: this.iceTop(g), players: g.stack.size, highest: this.iceHighest(g) };
+      case 'icecream': return { game: 'icecream', top10: this.iceTop(g), players: g.swirls.size, fallen: this.iceFallen(g), highest: this.iceHighest(g) };
       case 'herd': return { game: 'herd', answered: g.answers.size, online };
       case 'flash': {
         let reacted = 0, fouls = 0;
@@ -1181,7 +1202,8 @@ export class GameEngine {
         case 'icecream': {
           const m = g.mine.get(id);
           const idx = this.iceOrder(g).indexOf(id);
-          game = { game: 'icecream', height: g.stack.get(id)?.offs.length ?? 0, stack: [...(g.stack.get(id)?.offs ?? [])], rank: m?.rank || (idx >= 0 ? idx + 1 : undefined), points: m?.pts };
+          const sw = g.swirls.get(id);
+          game = { game: 'icecream', rings: [...(sw?.rings ?? [])], fallen: !!sw?.fallen, rank: m?.rank || (idx >= 0 ? idx + 1 : undefined), points: m?.pts };
           break;
         }
         case 'herd': {

@@ -95,7 +95,7 @@ class Leader {
       case 'SendTaps': return e.sendTaps(from, args[0] as TapGame, Number(args[1]), Number(args[2]));
       case 'AnswerHerd': return e.answerHerd(from, Number(args[0]), Number(args[1]));
       case 'SubmitFlash': return e.submitFlash(from, Number(args[0]), Number(args[1]));
-      case 'SubmitIcecream': return e.submitIcecream(from, args[0] as number[]);
+      case 'SubmitIcecream': return e.submitIcecream(from, args[0] as number[], !!args[1]);
       case 'SubmitCircle': return e.submitCircle(from, args[0] as number[]);
       case 'WolfHold': e.wolfHold(from, !!args[0]); return null;
       case 'AdminLogin': {
@@ -252,7 +252,7 @@ export class MockGameClient implements IGameClient {
   tap(game: TapGame, n = 1) { this.batcher.add(game, n); }
   answerHerd(index: number, choice: number) { return this.safe('AnswerHerd', index, choice); }
   submitFlash(round: number, ms: number) { return this.safe('SubmitFlash', round, ms); }
-  submitIcecream(stack: number[]) { return this.safe('SubmitIcecream', stack); }
+  submitIcecream(rings: number[], fallen: boolean) { return this.safe('SubmitIcecream', rings, fallen); }
   submitCircle(points: number[]) { return this.safe('SubmitCircle', points); }
   setWolfHold(holding: boolean) {
     if (this.lastHold === holding) return;

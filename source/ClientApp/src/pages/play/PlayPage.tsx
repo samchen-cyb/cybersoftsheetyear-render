@@ -11,7 +11,7 @@ import { RULES } from '../../lib/rules';
 import { GAME_NAMES, stageOf, type Choice, type GameId, type PlayerSelf, type Snapshot } from '../../services/IGameClient';
 import { CirclePad, DuelPad, IcecreamPad } from './FunPads';
 import { FlashPad, HerdPad } from './PartyPads';
-import { IceTower } from '../../components/svg/Fun';
+import { SoftServe } from '../../components/svg/Fun';
 
 export default function PlayPage() {
   const { status, snapshot, self, needsJoin } = useGame();
@@ -190,7 +190,8 @@ function RoundResult({ game, self }: { game: GameId; self: PlayerSelf }) {
     <div className="flex flex-1 flex-col items-center justify-center gap-4 text-center">
       <p className="text-fs-lg">{useStageName(game)} 結束</p>
       {g?.game === 'duel' && g.won !== undefined && <p className="text-fs-xl font-black">{g.won ? '你的學院獲勝！' : '這次對方贏了'}</p>}
-      {g?.game === 'icecream' && g.stack.length > 0 && <IceTower offs={g.stack} seed={self.player.tagColor} className="h-[34dvh] w-full" />}
+      {g?.game === 'icecream' && g.rings.length > 0 && <SoftServe rings={g.rings} tagColor={self.player.tagColor} className="h-[34dvh] w-full" />}
+      {g?.game === 'icecream' && <p className="text-fs-lg">{g.fallen ? `倒下前疊到 ${g.rings.length / 2} 圈` : `疊了 ${g.rings.length / 2} 圈，沒倒！`}</p>}
       {g?.game === 'flash' && g.avg !== undefined && <p className="text-fs-lg">平均 <span className="num-tab font-black">{g.avg}</span> ms</p>}
       {top10 ? (
         <div className="paper w-full p-6" style={{ background: 'var(--c-gold)', animation: 'gold-glow 1.6s infinite' }}>

@@ -5,7 +5,7 @@ import { Sheep } from '../../components/svg/Sheep';
 import { WolfHead } from '../../components/svg/Wolf';
 import { EarTag, Fence, QuizShape, Scissors } from '../../components/svg/Props';
 import { Zap } from 'lucide-react';
-import { Doodle, IceTower, Wand, WizardHat } from '../../components/svg/Fun';
+import { Doodle, SoftServe, Wand, WizardHat } from '../../components/svg/Fun';
 import { RULES } from '../../lib/rules';
 import { GAME_NAMES, stageOf, type GameId, type RankRow } from '../../services/IGameClient';
 import { sfx } from './sound';
@@ -18,7 +18,7 @@ function Illustration({ game }: { game: GameId }) {
     case 'shear': return <div className="relative"><Sheep tagColor={5} className="w-full" /><Scissors open={0.6} className="absolute -bottom-[10%] -left-[10%] w-1/2" /></div>;
     case 'wolf': return <WolfHead view="front" eyes="red" className="w-full" />;
     case 'lottery': return <div className="flex items-end"><WolfHead view="front" eyes="open" jaw className="w-1/2" /><Sheep pose="startled" tagColor={1} className="w-1/2" /></div>;
-    case 'icecream': return <IceTower offs={[0, 14, -10, 18, -6]} seed={0} className="mx-auto h-[44cqh]" />;
+    case 'icecream': return <SoftServe rings={SWIRL_DEMO} tagColor={1} className="mx-auto h-[46cqh]" />;
     case 'herd': return (
       <div className="flex items-end justify-center">
         <Sheep pose="walk" tagColor={3} className="w-[38%]" /><Sheep pose="walk" tagColor={5} className="-ml-[8%] w-[38%]" /><Sheep pose="idle" tagColor={1} className="-ml-[8%] w-[38%]" />
@@ -40,6 +40,9 @@ function Illustration({ game }: { game: GameId }) {
     );
   }
 }
+
+// a textbook swirl for the rules card: wide base, narrowing to a curl
+const SWIRL_DEMO = [0, 150, 4, 132, -2, 116, 3, 100, -1, 86, 2, 72, 0, 58, 2, 44, 0, 32];
 
 // a hand-drawn-looking demo circle for the rules card
 const CIRCLE_DEMO = Array.from({ length: 64 }, (_, i) => {
@@ -114,7 +117,7 @@ const VALUE_UNIT: Record<GameId, (r: RankRow) => string> = {
   shear: r => `${r.value} 撮`,
   wolf: r => `${r.value} 步`,
   lottery: r => `${r.value}`,
-  icecream: r => `${r.value} 球`,
+  icecream: r => `${r.value} 圈${r.detail ? `・${r.detail}` : ''}`,
   circle: r => `${r.value.toFixed(1)} 分`,
   duel: r => `${r.value} 次${r.detail ? `・${r.detail}` : ''}`,
 };
@@ -171,7 +174,7 @@ export function RoundResultView({ game, rows }: { game: GameId; rows: RankRow[] 
 function Art({ game, row, minScoops, className }: { game: GameId; row: RankRow; minScoops: number; className?: string }) {
   if (!row.art?.length) return <div className={className} />;
   return game === 'icecream'
-    ? <IceTower offs={row.art} seed={row.player.tagColor} minScoops={minScoops} className={className} />
+    ? <SoftServe rings={row.art} tagColor={row.player.tagColor} minRings={minScoops} className={className} />
     : <Doodle points={row.art} className={className} />;
 }
 
@@ -181,7 +184,7 @@ function Art({ game, row, minScoops, className }: { game: GameId; row: RankRow; 
  */
 function ArtResultView({ game, rows }: { game: GameId; rows: RankRow[] }) {
   const st = useStageTitle(game);
-  const tallest = game === 'icecream' ? Math.max(4, ...rows.map(r => r.art?.length ?? 0)) : 0;
+  const tallest = game === 'icecream' ? Math.max(6, ...rows.map(r => (r.art?.length ?? 0) / 2)) : 0;
   const podium = [rows[1], rows[0], rows[2]];
   return (
     <div className="flex h-full flex-col px-[3%]">

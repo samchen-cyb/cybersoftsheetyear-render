@@ -1,7 +1,7 @@
 // Props for the newer games: ice-cream tower, wizard hat, wand, spark, circle doodle. Same paper-cut style:
 // flat fills, thick ink outlines.
 import { memo } from 'react';
-import { CONE_H, CONE_W, SCOOP_H, conePath, flavorOf, scoopPath, scoopY, towerXs } from '../../lib/iceTower';
+import { CONE_H, CONE_W, RING_DRAW_H, flavorOf, ringY, ringsOf } from '../../lib/softServe';
 
 const INK = 'var(--c-ink)';
 
@@ -60,41 +60,40 @@ export const Doodle = memo(function Doodle({ points, className, color = 'var(--c
   );
 });
 
-const SCOOP_D = scoopPath();
-const CONE_D = conePath();
-
 /**
- * A stacked ice-cream tower (offsets as in IcecreamState), cone at the bottom, cherry on top.
- * minScoops keeps short towers from being drawn huge next to tall ones.
+ * A soft-serve swirl (rings as [c0, w0, c1, w1, …]) on its waffle cone, piped rings with a curl on top.
+ * minRings keeps short swirls from being drawn huge next to tall ones.
  */
-export const IceTower = memo(function IceTower({ offs, seed = 0, minScoops = 6, className }: {
-  offs: number[]; seed?: number; minScoops?: number; className?: string;
+export const SoftServe = memo(function SoftServe({ rings: flat, tagColor = 1, minRings = 8, className }: {
+  rings: number[]; tagColor?: number; minRings?: number; className?: string;
 }) {
-  const xs = towerXs(offs);
-  const n = xs.length;
-  const minX = Math.min(-CONE_W / 2, ...xs.map(x => x - 56)) - 8;
-  const maxX = Math.max(CONE_W / 2, ...xs.map(x => x + 56)) + 8;
-  const top = scoopY(Math.max(n, minScoops) - 1) + SCOOP_H / 2 + 34;
-  const w = maxX - minX;
+  const rings = ringsOf(flat);
+  const n = rings.length;
+  const flavor = flavorOf(tagColor);
+  const minX = Math.min(-CONE_W / 2, ...rings.map(r => r.c - r.w / 2)) - 12;
+  const maxX = Math.max(CONE_W / 2, ...rings.map(r => r.c + r.w / 2)) + 12;
+  const top = ringY(Math.max(n, minRings) - 1) + RING_DRAW_H / 2 + 34;
   return (
-    <svg viewBox={`${minX} ${-top} ${w} ${top + 10}`} className={className} aria-hidden preserveAspectRatio="xMidYMax meet">
-      <path d={CONE_D} fill="var(--c-kraft)" stroke={INK} strokeWidth="6" strokeLinejoin="round" />
+    <svg viewBox={`${minX} ${-top} ${maxX - minX} ${top + CONE_H + 10}`} className={className} aria-hidden preserveAspectRatio="xMidYMax meet">
+      <path d={`M${-CONE_W / 2} 0 L${CONE_W / 2} 0 L0 ${CONE_H} Z`} fill="var(--c-kraft)" stroke={INK} strokeWidth="6" strokeLinejoin="round" />
       <g stroke="var(--c-kraft-dk)" strokeWidth="5">
-        {[-1, 0, 1].map(i => <path key={'a' + i} d={`M${i * 30 - 20} ${-CONE_H} L${i * 10 + 8} ${-30}`} />)}
-        {[-1, 0, 1].map(i => <path key={'b' + i} d={`M${i * 30 + 20} ${-CONE_H} L${i * 10 - 8} ${-30}`} />)}
+        {[-1, 0, 1].map(i => <path key={'a' + i} d={`M${i * 30 - 20} 4 L${i * 10 + 8} ${CONE_H - 30}`} />)}
+        {[-1, 0, 1].map(i => <path key={'b' + i} d={`M${i * 30 + 20} 4 L${i * 10 - 8} ${CONE_H - 30}`} />)}
       </g>
-      <rect x={-CONE_W / 2 - 6} y={-CONE_H - 9} width={CONE_W + 12} height="18" rx="9" fill="var(--c-kraft)" stroke={INK} strokeWidth="6" />
-      {xs.map((x, i) => (
-        <g key={i} transform={`translate(${x} ${-scoopY(i)})`}>
-          <path d={SCOOP_D} fill={flavorOf(seed, i)} stroke={INK} strokeWidth="6" strokeLinejoin="round" />
-          <path d="M-26 -14 q10 -10 24 -12" fill="none" stroke="#fff" strokeOpacity=".7" strokeWidth="6" strokeLinecap="round" />
-        </g>
-      ))}
+      <rect x={-CONE_W / 2 - 6} y="-9" width={CONE_W + 12} height="18" rx="9" fill="var(--c-kraft)" stroke={INK} strokeWidth="6" />
+      {rings.map((r, k) => {
+        const y = -ringY(k);
+        return (
+          <g key={k}>
+            <rect x={r.c - r.w / 2} y={y - RING_DRAW_H / 2} width={r.w} height={RING_DRAW_H} rx={RING_DRAW_H / 2} fill={flavor} stroke={INK} strokeWidth="5" />
+            {/* a slanted crease makes the stacked rings read as one piped spiral */}
+            <path d={`M${r.c - r.w / 2 + 8} ${y + 6} Q${r.c} ${y - 2} ${r.c + r.w / 2 - 6} ${y - 8}`} fill="none" stroke={INK} strokeOpacity=".35" strokeWidth="3" strokeLinecap="round" />
+            <path d={`M${r.c - r.w / 2 + 10} ${y - 5} q${Math.min(18, r.w / 4)} -6 ${Math.min(34, r.w / 2.4)} -4`} fill="none" stroke="#fff" strokeOpacity=".75" strokeWidth="4" strokeLinecap="round" />
+          </g>
+        );
+      })}
       {n > 0 && (
-        <g transform={`translate(${xs[n - 1]} ${-scoopY(n - 1) - SCOOP_H / 2 - 6})`}>
-          <path d="M0 -6 q6 -18 20 -22" fill="none" stroke={INK} strokeWidth="5" strokeLinecap="round" />
-          <circle r="13" fill="var(--c-wolf)" stroke={INK} strokeWidth="5" />
-        </g>
+        <path d={`M${rings[n - 1].c - 10} ${-ringY(n - 1) - RING_DRAW_H / 2 + 6} q2 -22 22 -26 q-4 14 6 22 Z`} fill={flavor} stroke={INK} strokeWidth="5" strokeLinejoin="round" />
       )}
     </svg>
   );
