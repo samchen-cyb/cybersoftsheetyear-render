@@ -23,6 +23,8 @@ public sealed partial class GameEngine
         public abstract string Game { get; }
         public long StartAt, EndsAt; public double Rate;
         public Dictionary<string, int> Counts = new(); public Dictionary<string, long> Seqs = new();
+        /// <summary>every tap the phone reported; Counts is what the speed cap has let through so far</summary>
+        public Dictionary<string, int> Raw = new();
         public Dictionary<string, (int Rank, int Pts)> Mine = new();
     }
     sealed class RaceG : TapG { public override string Game => "race"; public string Mode = "tap"; public int Goal; public List<string> Order = new(); }
@@ -303,7 +305,7 @@ public sealed partial class GameEngine
             case "race":
             {
                 var shake = _options.RaceMode == "shake";
-                _g = new RaceG { Mode = _options.RaceMode, Goal = shake ? 80 : 120, Rate = shake ? 6 : 10, StartAt = now, EndsAt = now + 45_000 };
+                _g = new RaceG { Mode = _options.RaceMode, Goal = shake ? 80 : 120, Rate = shake ? 6 : RaceTapRate, StartAt = now, EndsAt = now + 45_000 };
                 break;
             }
             case "shear":

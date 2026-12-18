@@ -19,6 +19,7 @@ const FLASH_MIN_MS = 100, FLASH_MAX_MS = 2500, FLASH_MISS_MS = 1000, FLASH_BEST_
 const flashWait = () => 2000 + Math.floor(Math.random() * 3001); // red for 2–5 s, never announced
 const DUEL_PUSH = 3;       // beam sensitivity: 3 × relative lead in taps per member
 const TAP_RATE = 15;       // max taps per second the server accepts
+const RACE_TAP_RATE = 16;  // race in tap mode: two thumbs manage ~12–14 taps/s, so the anti-autoclicker cap sits above that
 
 export type Target = 'host' | 'admin' | 'players' | { player: string };
 export type Emit = <E extends keyof ServerEvents>(to: Target, event: E, payload: ServerEvents[E]) => void;
@@ -37,8 +38,8 @@ type QuizG = { game: 'quiz'; sub: 'question' | 'reveal'; index: number; qStart: 
   answers: Map<string, { c: Choice; ms: number }>; totals: Map<string, number>; lastPts: Map<string, number>;
   dist: [number, number, number, number] };
 type RaceG = { game: 'race'; mode: 'shake' | 'tap'; goal: number; rate: number; startAt: number; endsAt: number;
-  counts: Map<string, number>; order: string[]; seqs: Map<string, number>; mine: Map<string, { rank: number; pts: number }> };
-type ShearG = { game: 'shear'; startAt: number; endsAt: number; counts: Map<string, number>; total: number; woolPerSheep: number;
+  counts: Map<string, number>; raw: Map<string, number>; order: string[]; seqs: Map<string, number>; mine: Map<string, { rank: number; pts: number }> };
+type ShearG = { game: 'shear'; startAt: number; endsAt: number; counts: Map<string, number>; raw: Map<string, number>; total: number; woolPerSheep: number;
   rate: number; seqs: Map<string, number>; mine: Map<string, { rank: number; pts: number }> };
 type WolfG = { game: 'wolf'; sub: 'green' | 'yellow' | 'red'; lightStart: number; lightEndsAt: number; round: number;
   participants: Set<string>; alive: Set<string>; pos: Map<string, number>; since: Map<string, number>; moved: Set<string>;
@@ -55,7 +56,7 @@ type FlashG = { game: 'flash'; sub: 'wait' | 'go' | 'between'; round: number; go
   times: Map<string, number[]>; roundTop: RankRow[]; mine: Mine };
 type CircleG = { game: 'circle'; startAt: number; endsAt: number; attempts: number;
   best: Map<string, { score: number; points: number[]; at: number }>; last: Map<string, number>; tries: Map<string, number>; mine: Mine };
-type DuelG = { game: 'duel'; startAt: number; endsAt: number; rate: number; counts: Map<string, number>; seqs: Map<string, number>;
+type DuelG = { game: 'duel'; startAt: number; endsAt: number; rate: number; counts: Map<string, number>; raw: Map<string, number>; seqs: Map<string, number>;
   team: Map<string, 0 | 1>; members: [number, number]; taps: [number, number]; pos: number; winner?: 0 | 1 | -1; mine: Mine };
 type G = CountG | QuizG | HerdG | FlashG | RaceG | ShearG | WolfG | LotteryG | IceG | CircleG | DuelG;
 
@@ -185,19 +186,31 @@ export class GameEngine {
     const last = g.seqs.get(id) ?? 0;
     if (batchSeq <= last) return ok(); // duplicate resend
     g.seqs.set(id, batchSeq);
-    const now = Date.now();
+    g.raw.set(id, (g.raw.get(id) ?? 0) + Math.min(delta, 60));
+    this.credit(g, id, Date.now());
+    return ok();
+  }
+
+  /**
+   * Lets a player's reported taps through, up to the speed cap. Taps over the cap are kept, not dropped,
+   * and get through as the cap rises (settleTaps), so a fast tapper's phone and the stage agree.
+   */
+  private credit(g: RaceG | ShearG | DuelG, id: string, now: number) {
     const elapsed = Math.max(0, (now - g.startAt) / 1000);
     const cap = Math.floor(elapsed * g.rate) + 5;
     const cur = g.counts.get(id) ?? 0;
-    let next = Math.min(cur + Math.min(delta, 60), cap);
+    let next = Math.min(g.raw.get(id) ?? 0, cap);
     if (g.game === 'race') next = Math.min(next, g.goal);
-    if (next <= cur) return ok();
+    if (next <= cur) return;
     g.counts.set(id, next);
     if (g.game === 'race' && next >= g.goal && !g.order.includes(id)) g.order.push(id);
     if (g.game === 'shear') g.total += next - cur;
     if (g.game === 'duel') this.duelTaps(g, id, next - cur);
     this.dLive = true; this.dSelfLive = true;
-    return ok();
+  }
+  /** Every tick: credit taps that were held back by the cap. */
+  private settleTaps(g: RaceG | ShearG | DuelG, now: number) {
+    for (const [id, raw] of g.raw) if (raw > (g.counts.get(id) ?? 0)) this.credit(g, id, now);
   }
 
   answerHerd(connId: string, index: number, c: number): CommandResult {
@@ -548,12 +561,12 @@ export class GameEngine {
         return;
       case 'race': {
         const shake = this.options.raceMode === 'shake';
-        this.g = { game: 'race', mode: this.options.raceMode, goal: shake ? 80 : 120, rate: shake ? 6 : 10, startAt: now,
-          endsAt: now + 45_000, counts: new Map(), order: [], seqs: new Map(), mine: new Map() };
+        this.g = { game: 'race', mode: this.options.raceMode, goal: shake ? 80 : 120, rate: shake ? 6 : RACE_TAP_RATE, startAt: now,
+          endsAt: now + 45_000, counts: new Map(), raw: new Map(), order: [], seqs: new Map(), mine: new Map() };
         break;
       }
       case 'shear':
-        this.g = { game: 'shear', startAt: now, endsAt: now + 20_000, counts: new Map(), total: 0,
+        this.g = { game: 'shear', startAt: now, endsAt: now + 20_000, counts: new Map(), raw: new Map(), total: 0,
           woolPerSheep: Math.max(60, online.size * 16), rate: 15, seqs: new Map(), mine: new Map() };
         break;
       case 'wolf':
@@ -583,7 +596,7 @@ export class GameEngine {
         const team = new Map<string, 0 | 1>();
         const members: [number, number] = [0, 0];
         for (const id of online) { const t = duelTeamOf(this.players.get(id)!.tag.tagNo); team.set(id, t); members[t]++; }
-        this.g = { game: 'duel', startAt: now, endsAt: now + 25_000, rate: TAP_RATE, counts: new Map(), seqs: new Map(),
+        this.g = { game: 'duel', startAt: now, endsAt: now + 25_000, rate: TAP_RATE, counts: new Map(), raw: new Map(), seqs: new Map(),
           team, members, taps: [0, 0], pos: 0, mine: new Map() };
         break;
       }
@@ -920,6 +933,7 @@ export class GameEngine {
     const p = this.phase;
     if (p.kind === 'countdown' && now >= p.endsAt) this.startGame(p.game);
     const g = this.g;
+    if (this.phase.kind === 'playing' && g && (g.game === 'race' || g.game === 'shear' || g.game === 'duel')) this.settleTaps(g, now);
     if (this.phase.kind === 'playing' && g) {
       const online = this.onlineIds().size;
       switch (g.game) {

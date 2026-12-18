@@ -4,7 +4,7 @@
 **/*.log
 
 # source/: build output and local data stay out of git
-source/ClientApp/node_modules/
+source/ClientApp/node_modules
 source/Server/bin/
 source/Server/obj/
 source/Server/wwwroot/
@@ -12,6 +12,6 @@ source/publish/
 # the Vite mode files only hold mock / dev switches, no secrets
 !source/ClientApp/.env
 !source/ClientApp/.env.mock
-source/tools/loadtest/node_modules/
+source/tools/loadtest/node_modules
 # bot identities hold login tokens for the server they ran against
 source/tools/loadtest/bots-*.json

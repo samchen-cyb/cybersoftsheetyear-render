@@ -354,12 +354,14 @@ function RacePad({ state, self }: { state: Extract<Snapshot['game'], { game: 'ra
   const lastTap = useRef(0);
   const server = self.game?.game === 'race' ? self.game.progress : 0;
   const count = Math.min(state.goal, Math.max(local, server));
+  // only the server says you crossed the line; until then keep the button live
+  const finished = server >= state.goal;
   const bump = () => {
     // the tap fallback in shake mode is throttled so tapping can't beat shaking
     const now = performance.now();
     if (state.mode === 'shake' && now - lastTap.current < 200) return;
     lastTap.current = now;
-    if (count >= state.goal) return;
+    if (finished) return;
     haptics.tap();
     setLocal(c => c + 1);
     client.tap('race');
@@ -370,7 +372,7 @@ function RacePad({ state, self }: { state: Extract<Snapshot['game'], { game: 'ra
     <>
       <InfoCard>
         <div className="flex items-baseline justify-between">
-          <span className="text-fs-lg">{count >= state.goal ? '抵達終點' : `目前第 ${rank ?? '-'} 名`}</span>
+          <span className="text-fs-lg">{finished ? `抵達終點，第 ${rank ?? '-'} 名` : count >= state.goal ? '衝線中，繼續按！' : `目前第 ${rank ?? '-'} 名`}</span>
           <TimeLeft endsAt={state.endsAt} />
         </div>
         <div className="mt-3 h-6 overflow-hidden rounded-full border-[3px] border-line bg-surface-2">

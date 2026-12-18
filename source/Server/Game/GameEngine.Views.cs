@@ -8,6 +8,7 @@ public sealed partial class GameEngine
     {
         var now = Now;
         if (Phase.Kind == "countdown" && now >= Phase.EndsAt) StartGame(Phase.Game!);
+        if (Phase.Kind == "playing" && _g is TapG tg) SettleTaps(tg, now);
         if (Phase.Kind == "playing" && _g != null)
         {
             var online = OnlineIds().Count;

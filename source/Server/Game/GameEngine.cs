@@ -12,6 +12,8 @@ public sealed partial class GameEngine
 
     const long CountdownMs = 3200;
     const long WolfGraceMs = 600;
+    /// <summary>race in tap mode: two thumbs manage ~12–14 taps/s, so the anti-autoclicker cap sits above that</summary>
+    const double RaceTapRate = 16;
     static readonly Dictionary<int, long> CrossMs = new() { [1] = 3400, [2] = 2500, [3] = 1800 };
     static int RankPoints(int r) => r switch { 1 => 100, 2 => 80, 3 => 60, <= 10 => 40, _ => 10 };
     public static long Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -132,18 +134,36 @@ public sealed partial class GameEngine
         if (g == null || g.Game != game) return CommandResult.Success;
         if (g.Seqs.TryGetValue(id, out var last) && batchSeq <= last) return CommandResult.Success; // duplicate resend
         g.Seqs[id] = batchSeq;
-        var elapsed = Math.Max(0, (Now - g.StartAt) / 1000.0);
+        g.Raw[id] = g.Raw.GetValueOrDefault(id) + Math.Min(delta, 60);
+        Credit(g, id, Now);
+        return CommandResult.Success;
+    }
+
+    /// <summary>
+    /// Lets a player's reported taps through, up to the speed cap. Taps over the cap are kept, not dropped,
+    /// and get through as the cap rises (see SettleTaps), so a fast tapper's phone and the stage agree.
+    /// </summary>
+    void Credit(TapG g, string id, long now)
+    {
+        var elapsed = Math.Max(0, (now - g.StartAt) / 1000.0);
         var cap = (int)(elapsed * g.Rate) + 5;
         var cur = g.Counts.GetValueOrDefault(id);
-        var next = Math.Min(cur + Math.Min(delta, 60), cap);
+        var next = Math.Min(g.Raw.GetValueOrDefault(id), cap);
         if (g is RaceG r) next = Math.Min(next, r.Goal);
-        if (next <= cur) return CommandResult.Success;
+        if (next <= cur) return;
         g.Counts[id] = next;
         if (g is RaceG rg && next >= rg.Goal && !rg.Order.Contains(id)) rg.Order.Add(id);
         if (g is ShearG sg) sg.Total += next - cur;
         if (g is DuelG dg) DuelTaps(dg, id, next - cur);
         _dLive = _dSelfLive = true;
-        return CommandResult.Success;
+    }
+
+    /// <summary>Every tick: credit taps that were held back by the cap.</summary>
+    void SettleTaps(TapG g, long now)
+    {
+        List<string>? due = null;
+        foreach (var (id, raw) in g.Raw) if (raw > g.Counts.GetValueOrDefault(id)) (due ??= new()).Add(id);
+        if (due != null) foreach (var id in due) Credit(g, id, now);
     }
 
     public void WolfHold(string connId, bool holding)
