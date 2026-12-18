@@ -32,3 +32,12 @@
 - GameEngine.Party.cs 與 gameEngine.ts 只計已按或結束的輪次。IGameClient.ts 保留既有 avg 欄位名稱以維持介面，內容為最快單次成績。搶按及漏按仍以 1000 ms 計。
 - FlashStage.tsx、Transitions.tsx、PartyPads.tsx、PlayPage.tsx 改顯示最快成績。rules.ts、source/README.md、Word 第 9 和 14 頁同步規則，圖 12、13 分別展示紅燈與綠燈的大螢幕和手機。已核對 19 頁。
 - npm run build、dotnet build、dotnet publish 均通過。app 同步 DLL、入口、前端資源和壓縮檔。本機 Chrome 與 SignalR 三輪實測 254、301、200 ms，最後為 200 ms。試玩紅燈提前結束保留第一輪 254 ms。模擬引擎 9 組測試通過。
+
+## Host 大廳移除玩家後仍顯示羊
+
+- 單號未提供。目標為讓 Host 草地同步 Admin 移除操作，保留其他羊的位置與新玩家進場動畫。
+- 已用 LobbyView 重現人數歸零後仍有羊、部分移除後名單不符，以及延遲加入事件造成殘留的情況。
+- 已修改 Lobby.tsx，依 snapshot.lobby 的玩家 ID 保留位置並補位。PlayersJoined 僅觸發音效。元件模擬 6 項通過。
+- npm run build、dotnet build 與 dotnet publish 通過。已同步 app/wwwroot 入口、JS 及壓縮檔。專案沒有 verify.ps1。
+- 已用隔離的 app 副本、Chromium 和 SignalR 實測。兩人進場，依序移除至零人，再以同一員工編號重新進場並移除。Host 全程未重整，人數與畫面羊隻數均為 2 → 1 → 0 → 1 → 0，未移除的羊位置不變，未發生瀏覽器錯誤。
+- 本機驗證結束，無卡點。交付範圍包含提交及推送至 origin/main，不含 Render 部署。既有頁面需載入新版前端才會生效。

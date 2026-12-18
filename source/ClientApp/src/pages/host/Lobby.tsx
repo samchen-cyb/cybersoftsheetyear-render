@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { useGame } from '../../hooks/useGame';
 import { Sheep } from '../../components/svg/Sheep';
@@ -8,37 +8,37 @@ import { sfx } from './sound';
 
 const SLOTS = 50; // DOM cap: the wall shows at most 50 sheep, newest first
 
-interface Slot { tag: PlayerTag; born: number }
+interface Slot { tag: PlayerTag; animate: boolean }
 
 export function LobbyView() {
   const { snapshot, client } = useGame();
   const url = `${location.origin}/play`;
-  const [slots, setSlots] = useState<(Slot | null)[]>(() => Array(SLOTS).fill(null));
-  const cursor = useRef(0);
-  const seeded = useRef(false);
+  const [slots, setSlots] = useState<(Slot | null)[]>([]);
+  const lobby = snapshot?.lobby;
 
-  const place = (tags: PlayerTag[], animate: boolean) => {
+  // Keep existing positions and fill vacant slots from the latest host snapshot.
+  useEffect(() => {
+    if (!lobby) return;
     setSlots(prev => {
-      const next = [...prev];
-      const present = new Set(next.filter(Boolean).map(s => s!.tag.id));
-      for (const t of tags) {
-        if (present.has(t.id)) continue;
-        next[cursor.current % SLOTS] = { tag: t, born: animate ? performance.now() : 0 };
-        cursor.current++;
-        present.add(t.id);
+      const pending = new Map(lobby.slice(0, SLOTS).reverse().map(tag => [tag.id, tag]));
+      const next = Array<Slot | null>(SLOTS).fill(null);
+      prev.forEach((slot, i) => {
+        if (!slot) return;
+        const tag = pending.get(slot.tag.id);
+        if (!tag) return;
+        next[i] = { tag, animate: slot.animate };
+        pending.delete(tag.id);
+      });
+      let cursor = 0;
+      for (const tag of pending.values()) {
+        while (next[cursor]) cursor++;
+        next[cursor++] = { tag, animate: prev.length > 0 };
       }
       return next;
     });
-  };
+  }, [lobby]);
 
-  // initial wall from the snapshot sample (oldest first so the newest end up last-placed)
-  useEffect(() => {
-    if (seeded.current || !snapshot?.lobby) return;
-    seeded.current = true;
-    place([...snapshot.lobby].reverse(), false);
-  }, [snapshot?.lobby]);
-
-  useEffect(() => client.on('PlayersJoined', tags => { place(tags, true); sfx.join(); }), [client]);
+  useEffect(() => client.on('PlayersJoined', () => sfx.join()), [client]);
 
   const total = snapshot?.counts.registered ?? 0;
   const hidden = Math.max(0, total - SLOTS);
@@ -73,7 +73,7 @@ export function LobbyView() {
               return (
                 <div key={i} className="relative flex flex-col items-center justify-end overflow-visible">
                   {s && (
-                    <div key={s.tag.id} className="flex w-full flex-col items-center" style={{ animation: s.born ? 'drop-in .55s var(--ease-pop)' : undefined }}>
+                    <div key={s.tag.id} className="flex w-full flex-col items-center" style={{ animation: s.animate ? 'drop-in .55s var(--ease-pop)' : undefined }}>
                       <Sheep pose="idle" tagColor={s.tag.tagColor} className="min-stroke w-[86%]" />
                       <span className="max-w-full truncate rounded-md border-2 border-line bg-surface px-[0.6cqh] font-black text-on" style={{ fontSize: '1.9cqh', marginTop: '-0.6cqh' }}>
                         {s.tag.nickname}
