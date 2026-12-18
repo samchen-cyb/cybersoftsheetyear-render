@@ -1,17 +1,18 @@
 // Authoritative game engine used by the mock client (one leader tab runs it).
 // Server/Game/GameEngine.cs implements the same rules for production.
 import {
-  CONFIRM_TOKEN, DUEL_TEAMS, GAME_ORDER, ICE_FLOW, ICE_MAX_RINGS, ICE_RIM, ICE_ROPE, duelTeamOf, iceRopeFor, iceStands,
+  CONFIRM_TOKEN, DUEL_TEAMS, GAME_ORDER, duelTeamOf,
   type AdminCommand, type HerdQuestion, type CircleBest, type Stage, type TapGame, type AdminState, type Choice, type CommandResult, type GameId, type GameState, type Jump,
   type LivePatch, type LotteryWin, type Phase, type PlayerSelf, type PlayerTag, type QuizQuestion, type RankRow,
   type RegisterResult, type Role, type SelfGame, type ServerEvents, type Snapshot, type TagColor, type WolfRunner,
 } from './IGameClient';
 import { DEFAULT_QUIZ } from './defaultQuiz';
 import { DEFAULT_HERD } from './defaultHerd';
+import { BEAD_MS, BEAD_SCALE, MAX_BEADS, ROPE_R, artOf } from './softServe';
 import { circleScore } from '../lib/circleScore';
 
 const DEFAULT_STAGES = (): Stage[] => GAME_ORDER.map(g => ({ id: g, game: g }));
-const ICE_MS = 30_000;
+const ICE_MS = 60_000;      // a round: several ice creams of up to 45 s each
 const HERD_PTS = 20;       // per question, for picking the majority
 const HERD_MS = 10_000;
 const FLASH_ROUNDS = 5, FLASH_TRIAL_ROUNDS = 2, FLASH_GO_MS = 2500, FLASH_BETWEEN_MS = 3000;
@@ -52,8 +53,10 @@ type WolfG = { game: 'wolf'; sub: 'green' | 'yellow' | 'red'; lightStart: number
   mine: Map<string, { rank: number; pts: number }>; target: number };
 type LotteryG = { game: 'lottery'; sub: 'pen' | 'drawing' | 'winner'; revealAt?: number; winners: string[] };
 type Mine = Map<string, { rank: number; pts: number }>;
-type IceG = { game: 'icecream'; startAt: number; endsAt: number;
-  swirls: Map<string, { rings: number[]; at: number; fallen: boolean }>; mine: Mine };
+/** status 0 piping, 1 finished, 2 fell */
+type IcePiece = { no: number; startAt: number; flat: number[]; flavor: number; status: 0 | 1 | 2; cm: number };
+type IceG = { game: 'icecream'; startAt: number; endsAt: number; pieces: Map<string, IcePiece>;
+  best: Map<string, { cm: number; art: number[]; at: number }>; mine: Mine };
 type HerdG = { game: 'herd'; questions: HerdQuestion[]; sub: 'question' | 'reveal'; index: number; qStart: number; endsAt?: number;
   answers: Map<string, { c: number; ms: number }>; totals: Map<string, number>; totalMs: Map<string, number>;
   lastPts: Map<string, number>; dist: number[]; majority: number[] };
@@ -70,21 +73,8 @@ const flashScore = (t: number[]) => {
   const v = t.map(x => (x > 0 ? x : FLASH_MISS_MS)).sort((a, b) => a - b).slice(0, FLASH_BEST_OF);
   return v.reduce((a, b) => a + b, 0) / v.length;
 };
-/** Why a reported swirl can't be real, or null. */
-function iceInvalid(rings: number[], elapsedMs: number): string | null {
-  if (!Array.isArray(rings) || rings.length % 2 || rings.length / 2 > ICE_MAX_RINGS || rings.some(v => !Number.isInteger(v))) return '冰淇淋格式不正確';
-  let rope = 0;
-  for (let i = 0; i < rings.length / 2; i++) {
-    const c = rings[2 * i], w = rings[2 * i + 1];
-    const supC = i ? rings[2 * i - 2] : 0, supHalf = i ? rings[2 * i - 1] / 2 : ICE_RIM;
-    // the rope only lands on what is below it, so a ring sits over its support
-    if (w < ICE_ROPE || w > 2 * supHalf + 2 * ICE_ROPE || Math.abs(c - supC) > supHalf + ICE_ROPE / 2) return '冰淇淋格式不正確';
-    rope += iceRopeFor(w);
-  }
-  if (rope > ICE_FLOW * (elapsedMs / 1000) * 1.1 + 60) return '擠太快了';
-  if (!iceStands(rings)) return '這一圈站不穩';
-  return null;
-}
+/** Height in cm of beads as sent (ints, see softServe), from their highest y. */
+const iceCm = (maxY: number) => Math.round((maxY / BEAD_SCALE + ROPE_R) * 100) / 10;
 const flashBest = (t: number[]) => { const v = t.filter(x => x > 0); return v.length ? Math.min(...v) : 0; };
 
 export interface EngineSave {
@@ -261,21 +251,41 @@ export class GameEngine {
     return ok();
   }
 
-  submitIcecream(connId: string, rings: number[], fallen: boolean): CommandResult {
+  submitIcecream(connId: string, no: number, from: number, beads: number[], flavor: number, status: number): CommandResult {
     const id = this.playerOf(connId);
     const g = this.g;
     if (!id) return fail('請先進場');
     if (g?.game !== 'icecream' || this.phase.kind !== 'playing') return fail('現在不能擠冰淇淋');
-    const prev = g.swirls.get(id);
-    if (prev?.fallen) return fail('已經倒了');
+    if (!Number.isInteger(no) || no < 1 || !Number.isInteger(from) || from < 0 || ![0, 1, 2].includes(status) || ![0, 1, 2].includes(flavor)) return fail('冰淇淋格式不正確');
+    if (!Array.isArray(beads) || beads.length % 3 || beads.length > 1800 || beads.some((v, i) => !Number.isInteger(v)
+      || (i % 3 === 1 ? v < -2500 || v > 8000 : Math.abs(v) > 1300))) return fail('冰淇淋格式不正確');
     const now = Date.now();
-    const bad = iceInvalid(rings, now - g.startAt);
-    if (bad) return fail(bad);
-    // a swirl only grows; when it falls the phone sends the last standing swirl
-    if (prev && rings.length < prev.rings.length) return fail('冰淇淋格式不正確');
-    g.swirls.set(id, { rings: [...rings], at: prev && prev.rings.length === rings.length ? prev.at : now, fallen: !!fallen });
+    let p = g.pieces.get(id);
+    if (!p || no > p.no) {
+      if (p && p.status === 0) this.iceFinish(g, id, p, 1, now); // its last message never came: count it as finished
+      if (from !== 0) return fail('resync:0');
+      p = { no, startAt: now, flat: [], flavor, status: 0, cm: 0 };
+      g.pieces.set(id, p);
+    } else if (no < p.no) return fail('這一份已經結束了');
+    else if (p.status !== 0) return fail('這一份已經結束了');
+    else if (from * 3 !== p.flat.length) return fail('resync:' + p.flat.length / 3);
+    const total = (p.flat.length + beads.length) / 3;
+    // the machine lays one bead every BEAD_MS; a tower can't grow faster than about 1 cm a second
+    if (total > MAX_BEADS || total > (now - p.startAt) / BEAD_MS + 25) return fail('擠太快了');
+    let maxY = -Infinity;
+    for (let i = 1; i < beads.length; i += 3) maxY = Math.max(maxY, beads[i]);
+    const cm = Math.max(p.cm, beads.length ? iceCm(maxY) : 0);
+    if (cm > 5 + 1.4 * (now - p.startAt) / 1000) return fail('擠太快了');
+    p.flat.push(...beads); p.cm = cm;
+    if (status) this.iceFinish(g, id, p, status as 1 | 2, now);
     this.dSelf.add(id); this.dLive = true;
     return ok();
+  }
+
+  /** A piece ends: a finished one may become the player's best; one that fell never counts. */
+  private iceFinish(g: IceG, id: string, p: IcePiece, status: 1 | 2, now: number) {
+    p.status = status;
+    if (status === 1 && p.cm > 0 && p.cm > (g.best.get(id)?.cm ?? 0)) g.best.set(id, { cm: p.cm, art: artOf(p.flavor, p.flat), at: now });
   }
 
   submitCircle(connId: string, points: number[]): CommandResult {
@@ -614,7 +624,7 @@ export class GameEngine {
         this.g = { game: 'lottery', sub: 'pen', winners: [] };
         break;
       case 'icecream':
-        this.g = { game: 'icecream', startAt: now, endsAt: now + ICE_MS, swirls: new Map(), mine: new Map() };
+        this.g = { game: 'icecream', startAt: now, endsAt: now + ICE_MS, pieces: new Map(), best: new Map(), mine: new Map() };
         break;
       case 'herd':
         this.g = { game: 'herd', questions: structuredClone(trial ? DEMO_HERD : this.herd), sub: 'question', index: -1, qStart: 0, answers: new Map(),
@@ -684,9 +694,10 @@ export class GameEngine {
         this.showLeaderboard();
         return;
       case 'icecream': {
-        const ids = this.iceOrder(g);
-        this.award('icecream', ids, [...g.swirls.keys()], g.mine);
-        top10 = this.iceTop(g);
+        // pieces still being piped when time runs out count as finished
+        for (const [pid, p] of g.pieces) if (p.status === 0) this.iceFinish(g, pid, p, 1, Date.now());
+        this.award('icecream', this.iceOrder(g), [...g.pieces.keys()], g.mine);
+        top10 = this.iceTop(g, false);
         break;
       }
       case 'circle': {
@@ -884,19 +895,30 @@ export class GameEngine {
   }
 
   // ── ice cream
-  /** Most rings first; same count → whoever got there first. */
+  /** Best finished ice cream first; same height → whoever made it first. */
   private iceOrder(g: IceG): string[] {
-    return [...g.swirls.entries()].filter(e => e[1].rings.length > 0)
-      .sort((a, b) => b[1].rings.length - a[1].rings.length || a[1].at - b[1].at).map(e => e[0]);
+    return [...g.best.entries()].sort((a, b) => b[1].cm - a[1].cm || a[1].at - b[1].at).map(e => e[0]);
   }
-  private iceTop(g: IceG): RankRow[] {
-    return this.iceOrder(g).slice(0, 10).flatMap((id, i) => {
-      const t = this.players.get(id)?.tag; const s = g.swirls.get(id)!;
-      return t ? [{ rank: i + 1, player: t, value: s.rings.length / 2, detail: s.fallen ? '倒了' : undefined, art: [...s.rings] }] : [];
+  /**
+   * Top 10 by best finished height, or, while playing, by a taller piece still being piped.
+   * Art rides along for the first `withArt` rows only, to keep live updates small.
+   */
+  private iceTop(g: IceG, live: boolean, withArt = 10): RankRow[] {
+    const rows: { id: string; cm: number; at: number; pouring: boolean; art: () => number[] }[] = [];
+    for (const [id, b] of g.best) rows.push({ id, cm: b.cm, at: b.at, pouring: false, art: () => b.art });
+    if (live) for (const [id, p] of g.pieces) {
+      if (p.status !== 0 || p.cm <= (g.best.get(id)?.cm ?? 0)) continue;
+      const i = rows.findIndex(r => r.id === id); if (i >= 0) rows.splice(i, 1);
+      rows.push({ id, cm: p.cm, at: p.startAt, pouring: true, art: () => artOf(p.flavor, p.flat) });
+    }
+    rows.sort((a, b) => b.cm - a.cm || a.at - b.at);
+    return rows.slice(0, 10).flatMap((r, i) => {
+      const t = this.players.get(r.id)?.tag;
+      return t ? [{ rank: i + 1, player: t, value: r.cm, detail: r.pouring ? '擠製中' : undefined, art: i < withArt ? r.art() : undefined }] : [];
     });
   }
-  private iceHighest(g: IceG) { let m = 0; for (const s of g.swirls.values()) m = Math.max(m, s.rings.length / 2); return m; }
-  private iceFallen(g: IceG) { let n = 0; for (const s of g.swirls.values()) if (s.fallen) n++; return n; }
+  private iceHighest(g: IceG) { let m = 0; for (const b of g.best.values()) m = Math.max(m, b.cm); for (const p of g.pieces.values()) if (p.status === 0) m = Math.max(m, p.cm); return m; }
+  private icePouring(g: IceG) { let n = 0; for (const p of g.pieces.values()) if (p.status === 0) n++; return n; }
 
   // ── circle
   private circleOrder(g: CircleG): string[] {
@@ -988,12 +1010,9 @@ export class GameEngine {
         case 'circle':
           if (now >= g.endsAt) this.endGame();
           break;
-        case 'icecream': {
-          // everyone's swirl fell: no need to wait out the clock
-          const fallen = this.iceFallen(g);
-          if (now >= g.endsAt || (fallen > 0 && fallen >= online)) this.endGame();
+        case 'icecream':
+          if (now >= g.endsAt) this.endGame();
           break;
-        }
         case 'herd':
           if (g.sub === 'question' && (now >= (g.endsAt ?? 0) || (g.answers.size > 0 && g.answers.size >= online))) this.herdReveal();
           break;
@@ -1078,7 +1097,7 @@ export class GameEngine {
 
   snapshot(view: 'host' | 'player'): Snapshot {
     return {
-      seq: this.seq, serverTime: Date.now(), roomCode: this.roomCode, phase: this.phase,
+      seq: this.seq, serverTime: Date.now(), roomCode: this.roomCode, phase: view === 'player' ? withoutArt(this.phase) : this.phase,
       game: this.gameState(view), counts: { registered: this.players.size, online: this.onlineIds().size },
       stages: this.stages.map(x => ({ ...x })), current: this.current ?? undefined,
       completed: [...this.completed], options: { ...this.options },
@@ -1132,7 +1151,7 @@ export class GameEngine {
         return { game: 'wolf', sub: g.sub, lightEndsAt: g.lightEndsAt, round: g.round, alive: g.alive.size,
           participants: g.participants.size, finalistsTarget: g.target, caught: this.tagsOf(g.caughtRecent), front: host ? this.wolfFront(g) : [] };
       case 'icecream':
-        return { game: 'icecream', sub: 'running', swirl: true, endsAt: g.endsAt, top10: this.iceTop(g), players: g.swirls.size, fallen: this.iceFallen(g), highest: this.iceHighest(g) };
+        return { game: 'icecream', sub: 'running', endsAt: g.endsAt, top10: this.iceTop(g, true, host ? 3 : 0), players: g.pieces.size, pouring: this.icePouring(g), highest: this.iceHighest(g) };
       case 'herd': {
         const q = g.questions[g.index];
         return { game: 'herd', sub: g.sub, index: g.index, total: g.questions.length, endsAt: g.endsAt, timeLimit: HERD_MS,
@@ -1171,7 +1190,7 @@ export class GameEngine {
       case 'race': return { game: 'race', lanes: this.raceLanes(g), finishers: g.order.length, participants: [...g.counts.values()].filter(c => c > 0).length };
       case 'shear': return { game: 'shear', totalSnips: g.total, top10: this.shearTop(g) };
       case 'wolf': return { game: 'wolf', alive: g.alive.size, front: this.wolfFront(g) };
-      case 'icecream': return { game: 'icecream', top10: this.iceTop(g), players: g.swirls.size, fallen: this.iceFallen(g), highest: this.iceHighest(g) };
+      case 'icecream': return { game: 'icecream', top10: this.iceTop(g, true, 3), players: g.pieces.size, pouring: this.icePouring(g), highest: this.iceHighest(g) };
       case 'herd': return { game: 'herd', answered: g.answers.size, online };
       case 'flash': {
         let reacted = 0, fouls = 0;
@@ -1219,8 +1238,9 @@ export class GameEngine {
         case 'icecream': {
           const m = g.mine.get(id);
           const idx = this.iceOrder(g).indexOf(id);
-          const sw = g.swirls.get(id);
-          game = { game: 'icecream', rings: [...(sw?.rings ?? [])], fallen: !!sw?.fallen, rank: m?.rank || (idx >= 0 ? idx + 1 : undefined), points: m?.pts };
+          const b = g.best.get(id);
+          game = { game: 'icecream', piece: g.pieces.get(id)?.no ?? 0, best: b?.cm, bestArt: this.phase.kind === 'roundResult' ? b?.art : undefined,
+            rank: m?.rank || (idx >= 0 ? idx + 1 : undefined), points: m?.pts };
           break;
         }
         case 'herd': {
@@ -1293,6 +1313,10 @@ export class GameEngine {
 }
 
 function ok(): CommandResult { return { ok: true }; }
+/** Phones never draw the results' artwork, so their copy goes without it. */
+function withoutArt(p: Phase): Phase {
+  return p.kind === 'roundResult' && p.top10.some(r => r.art) ? { ...p, top10: p.top10.map(({ art: _art, ...r }) => r) } : p;
+}
 function fail(error: string): CommandResult { return { ok: false, error }; }
 function cleanTitle(t?: string) { const v = t?.trim().slice(0, 20); return v || undefined; }
 function clamp(v: number, a: number, b: number) { return Math.max(a, Math.min(b, Math.round(v))); }

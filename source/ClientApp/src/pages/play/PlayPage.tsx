@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from 'react';
 import { EyeOff, Minus, Plus, Send, Smartphone, Zap } from 'lucide-react';
 import { useGame, useRemaining } from '../../hooks/useGame';
 import { requestMotion, useMotionState, useShake } from '../../hooks/useShake';
@@ -9,9 +9,13 @@ import { haptics } from '../../lib/haptics';
 import { PaperCard, StatusLight, Ticker, ToyButton } from '../../components/ui';
 import { RULES } from '../../lib/rules';
 import { GAME_NAMES, isTrial, stageOf, type Choice, type GameId, type PlayerSelf, type Snapshot } from '../../services/IGameClient';
-import { CirclePad, DuelPad, IcecreamPad } from './FunPads';
+import { CirclePad, DuelPad } from './FunPads';
 import { FlashPad, HerdPad } from './PartyPads';
-import { SoftServe } from '../../components/svg/Fun';
+import { SwirlImage } from '../../components/SwirlImage';
+
+// the 3D soft-serve pad brings three.js along: fetched when its rules card is up, not on every phone at the door
+const loadIcePad = () => import('./IcecreamPad');
+const IcecreamPad = lazy(() => loadIcePad().then(m => ({ default: m.IcecreamPad })));
 
 export default function PlayPage() {
   const { status, snapshot, self, needsJoin } = useGame();
@@ -151,6 +155,7 @@ function Lobby({ self }: { self: PlayerSelf }) {
 }
 
 function Rules({ game, snapshot }: { game: GameId; snapshot: Snapshot }) {
+  useEffect(() => { if (game === 'icecream') void loadIcePad(); }, [game]);
   const motion = useMotionState();
   const shake = game === 'race' && snapshot.options.raceMode === 'shake';
   return (
@@ -197,8 +202,8 @@ function RoundResult({ game, self }: { game: GameId; self: PlayerSelf }) {
     <div className="flex flex-1 flex-col items-center justify-center gap-4 text-center">
       <p className="text-fs-lg">{useStageName(game)} {trial ? '試玩結束' : '結束'}</p>
       {g?.game === 'duel' && g.won !== undefined && <p className="text-fs-xl font-black">{g.won ? '你的學院獲勝！' : '這次對方贏了'}</p>}
-      {g?.game === 'icecream' && g.rings.length > 0 && <SoftServe rings={g.rings} tagColor={self.player.tagColor} className="h-[34dvh] w-full" />}
-      {g?.game === 'icecream' && <p className="text-fs-lg">{g.fallen ? `倒下前疊到 ${g.rings.length / 2} 圈` : `疊了 ${g.rings.length / 2} 圈，沒倒！`}</p>}
+      {g?.game === 'icecream' && g.bestArt && <SwirlImage art={g.bestArt} className="h-[34dvh] w-full" alt="你最高的一份霜淇淋" />}
+      {g?.game === 'icecream' && <p className="text-fs-lg">{g.best ? `最高的一份 ${g.best.toFixed(1)} cm` : '這局沒有完成的作品'}</p>}
       {g?.game === 'flash' && g.avg !== undefined && <p className="text-fs-lg">平均 <span className="num-tab font-black">{g.avg}</span> ms</p>}
       {trial ? (
         <div className="paper w-full p-6" style={{ background: 'var(--c-caution)' }}>
@@ -241,7 +246,9 @@ function Playing({ snapshot, self }: { snapshot: Snapshot; self: PlayerSelf }) {
     case 'shear': return <ShearPad self={self} endsAt={g.endsAt} />;
     case 'wolf': return <WolfPad state={g} self={self} />;
     case 'lottery': return <LotteryPad state={g} self={self} />;
-    case 'icecream': return <IcecreamPad state={g} self={self} />;
+    case 'icecream': return (
+      <Suspense fallback={<p className="m-auto text-fs-lg">霜淇淋機準備中…</p>}><IcecreamPad state={g} self={self} /></Suspense>
+    );
     case 'circle': return <CirclePad state={g} self={self} />;
     case 'duel': return <DuelPad state={g} self={self} />;
     case 'herd': return <HerdPad state={g} self={self} />;

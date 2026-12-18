@@ -72,6 +72,19 @@ function nextRing(rings, skill) {
   return swirlStands(next) ? { rings: next, ms, fallen: false } : { rings, ms, fallen: true };
 }
 
+/**
+ * Beads (× 1000, [x, y, z, …]) of a soft-serve piped for t seconds: a spiral narrowing as it climbs,
+ * no faster than the real machine (one bead every 45 ms, about 1 cm a second).
+ */
+function spiralBeads(from, upto, skill, seed) {
+  const out = [];
+  for (let i = from; i < upto; i++) {
+    const t = i * 0.045, r = Math.max(0.05, 0.78 - t * (0.018 + (1 - skill) * 0.02)), a = t * 2.6 + seed;
+    out.push(Math.round(r * Math.cos(a) * 1000), Math.round((-0.6 + t * 0.1) * 1000), Math.round(r * Math.sin(a) * 1000));
+  }
+  return out;
+}
+
 function circlePoints(skill) {
   const wob = (1.15 - skill) * 60, sq = 1 + (Math.random() - 0.5) * 0.5 * (1.2 - skill), pts = [];
   for (let i = 0; i < 64; i++) {
@@ -198,7 +211,27 @@ class Bot {
         break;
       }
       case 'icecream':
-        if (g.swirl) {
+        if (g.pouring !== undefined) {
+          // 3D soft-serve: one piece at a time, beads sent about once a second, then finish (or fall)
+          let p = this.mem.get('piece');
+          const left = g.endsAt - (now + this.offset);
+          if (!p || (p.over && now - p.over > 2500 && left > 15_000)) {
+            if (left < 3000) break;
+            if (!p && !this.mem.has('iceAt')) this.mem.set('iceAt', now + rand(500, 3000));
+            if (!p && now < this.mem.get('iceAt')) break;
+            p = { no: (p?.no ?? 0) + 1, start: now, sent: 0, last: 0, stop: now + rand(12, 40) * 1000, fall: Math.random() < 0.15, seed: rand(0, 6), flavor: pick(3), over: 0 };
+            this.mem.set('piece', p);
+          }
+          if (p.over || now - p.last < 1000) break;
+          const due = Math.min(1000, Math.floor((now - p.start) / 45));
+          const end = now >= p.stop || left < 400;
+          const status = end ? (p.fall ? 2 : 1) : 0;
+          const beads = spiralBeads(p.sent, due, this.skill, p.seed);
+          p.last = now;
+          this.invoke('SubmitIcecream', p.no, p.sent, beads, p.flavor, status);
+          p.sent = due;
+          if (status) p.over = now;
+        } else if (g.swirl) {
           // soft-serve swirl: pipe a ring at a time until it falls or time runs out
           if (this.mem.get('fallen') || now + this.offset >= g.endsAt) break;
           once('sw' + (this.mem.get('swN') ?? 0), this.mem.get('swWait') ?? rand(1500, 4000), () => {

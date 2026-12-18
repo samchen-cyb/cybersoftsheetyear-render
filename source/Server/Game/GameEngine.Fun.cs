@@ -3,18 +3,26 @@ namespace YearEndRanch.Game;
 // Ice-cream tower, circle drawing and the magic duel (same rules as ClientApp/src/services/gameEngine.ts).
 public sealed partial class GameEngine
 {
-    // soft-serve swirl (same numbers as ICE_* in ClientApp/src/services/IGameClient.ts)
-    const int IceRope = 22, IceRingH = 18, IceRim = 62, IceAspect = 4, IceFlow = 70, IceMaxRings = 60;
-    const long IceMs = 30_000;
+    // soft-serve (same numbers as ClientApp/src/services/softServe.ts and gameEngine.ts)
+    const int IceMaxBeads = 1100, IceBeadMs = 45, IceBeadScale = 1000;
+    const long IceMs = 60_000;      // a round: several ice creams of up to 45 s each
     const double DuelPush = 3;      // beam sensitivity: 3 × relative lead in taps per member
     public static readonly string[] DuelTeams = ["金羊學院", "藍月學院"];
     static int DuelTeamOf(int tagNo) => tagNo % 2 == 1 ? 0 : 1;
 
+    sealed class IcePiece
+    {
+        public int No; public long StartAt; public List<int> Flat = new(); public int Flavor;
+        /// <summary>0 being piped, 1 finished, 2 fell</summary>
+        public int Status; public double Cm;
+    }
     sealed class IceG
     {
         public long StartAt, EndsAt;
-        /// <summary>each player's swirl, when it reached its current height (ties go to whoever got there first), and whether it fell</summary>
-        public Dictionary<string, (int[] Rings, long At, bool Fallen)> Swirls = new();
+        /// <summary>each player's latest piece</summary>
+        public Dictionary<string, IcePiece> Pieces = new();
+        /// <summary>each player's best finished piece (ties go to whoever made it first)</summary>
+        public Dictionary<string, (double Cm, int[] Art, long At)> Best = new();
         public Dictionary<string, (int Rank, int Pts)> Mine = new();
     }
     sealed class CircleG
@@ -31,63 +39,63 @@ public sealed partial class GameEngine
         public double Pos; public int? Winner; // 0, 1, or -1 for a draw
     }
 
-    /// <summary>rope a ring of width w needs: most of one pass across (the rope stretches a little), at least a small coil</summary>
-    static double IceRopeFor(int w) => Math.Max(0.8 * (w - IceRope), IceRope * 1.2);
+    /// <summary>Height in cm (one decimal) of a swirl whose highest bead sits at maxY (× IceBeadScale); the rope is 0.2 thick.</summary>
+    static double IceCm(int maxY) => Math.Round((maxY / (double)IceBeadScale + 0.2) * 100, MidpointRounding.AwayFromZero) / 10;
 
-    /// <summary>
-    /// Whether a swirl ([c0, w0, c1, w1, …]) stands (port of iceStands in IGameClient.ts): the rings above any
-    /// level must not lean past its edge (the cone rim for the bottom ring), and a level carries at most
-    /// IceAspect × its width of swirl above it.
-    /// </summary>
-    public static bool IceStands(int[] r)
+    /// <summary>A finished ice cream as art: [flavour, x0, y0, z0, …], every few beads (port of artOf in softServe.ts).</summary>
+    static int[] IceArt(int flavor, List<int> flat, int maxBeads = 260)
     {
-        var n = r.Length / 2;
-        var sw = new double[n + 1]; var swc = new double[n + 1];
-        for (var i = n - 1; i >= 0; i--) { sw[i] = sw[i + 1] + r[2 * i + 1]; swc[i] = swc[i + 1] + (double)r[2 * i + 1] * r[2 * i]; }
-        for (var k = -1; k < n - 1; k++)
-        {
-            var com = swc[k + 1] / sw[k + 1];
-            double c = k < 0 ? 0 : r[2 * k], half = k < 0 ? IceRim : r[2 * k + 1] / 2.0;
-            if (Math.Abs(com - c) > half) return false;
-            if (k >= 0 && (n - 1 - k) * IceRingH > IceAspect * r[2 * k + 1]) return false;
-        }
-        return true;
-    }
-
-    /// <summary>Why a reported swirl can't be real, or null.</summary>
-    static string? IceInvalid(int[]? r, long elapsedMs)
-    {
-        if (r == null || r.Length % 2 != 0 || r.Length / 2 > IceMaxRings) return "冰淇淋格式不正確";
-        double rope = 0;
-        for (var i = 0; i < r.Length / 2; i++)
-        {
-            int c = r[2 * i], w = r[2 * i + 1];
-            double supC = i > 0 ? r[2 * i - 2] : 0, supHalf = i > 0 ? r[2 * i - 1] / 2.0 : IceRim;
-            // the rope only lands on what is below it, so a ring sits over its support
-            if (w < IceRope || w > 2 * supHalf + 2 * IceRope || Math.Abs(c - supC) > supHalf + IceRope / 2.0) return "冰淇淋格式不正確";
-            rope += IceRopeFor(w);
-        }
-        if (rope > IceFlow * (elapsedMs / 1000.0) * 1.1 + 60) return "擠太快了";
-        if (!IceStands(r)) return "這一圈站不穩";
-        return null;
+        var n = flat.Count / 3;
+        var step = Math.Max(1, (n + maxBeads - 1) / maxBeads);
+        var o = new List<int> { flavor };
+        for (var i = 0; i < n; i += step) { o.Add(flat[3 * i]); o.Add(flat[3 * i + 1]); o.Add(flat[3 * i + 2]); }
+        if (n > 0 && (n - 1) % step != 0) { o.Add(flat[3 * n - 3]); o.Add(flat[3 * n - 2]); o.Add(flat[3 * n - 1]); }
+        return o.ToArray();
     }
 
     // ═══════════════════════ player input ═══════════════════════
-    public CommandResult SubmitIcecream(string connId, int[]? rings, bool fallen)
+    /// <summary>
+    /// A batch of beads for piece `no`, starting at bead `from`. status 1 finishes the piece, 2 means it fell.
+    /// "resync:n" asks the phone to resend from bead n.
+    /// </summary>
+    public CommandResult SubmitIcecream(string connId, int no, int from, int[]? beads, int flavor, int status)
     {
         var id = PlayerOf(connId);
         if (id == null) return CommandResult.Fail("請先進場");
         if (_g is not IceG g || Phase.Kind != "playing") return CommandResult.Fail("現在不能擠冰淇淋");
-        var has = g.Swirls.TryGetValue(id, out var prev);
-        if (has && prev.Fallen) return CommandResult.Fail("已經倒了");
+        if (no < 1 || from < 0 || status is < 0 or > 2 || flavor is < 0 or > 2) return CommandResult.Fail("冰淇淋格式不正確");
+        if (beads == null || beads.Length % 3 != 0 || beads.Length > 1800) return CommandResult.Fail("冰淇淋格式不正確");
+        for (var i = 0; i < beads.Length; i++)
+            if (i % 3 == 1 ? beads[i] is < -2500 or > 8000 : Math.Abs(beads[i]) > 1300) return CommandResult.Fail("冰淇淋格式不正確");
         var now = Now;
-        var bad = IceInvalid(rings, now - g.StartAt);
-        if (bad != null) return CommandResult.Fail(bad);
-        // a swirl only grows; when it falls the phone sends the last standing swirl
-        if (has && rings!.Length < prev.Rings.Length) return CommandResult.Fail("冰淇淋格式不正確");
-        g.Swirls[id] = (rings!, has && prev.Rings.Length == rings!.Length ? prev.At : now, fallen);
+        g.Pieces.TryGetValue(id, out var p);
+        if (p == null || no > p.No)
+        {
+            if (p is { Status: 0 }) IceFinish(g, id, p, 1, now); // its last message never came: count it as finished
+            if (from != 0) return CommandResult.Fail("resync:0");
+            p = new IcePiece { No = no, StartAt = now, Flavor = flavor };
+            g.Pieces[id] = p;
+        }
+        else if (no < p.No || p.Status != 0) return CommandResult.Fail("這一份已經結束了");
+        else if (from * 3 != p.Flat.Count) return CommandResult.Fail("resync:" + p.Flat.Count / 3);
+        var total = (p.Flat.Count + beads.Length) / 3;
+        // the machine lays one bead every IceBeadMs; a tower can't grow faster than about 1 cm a second
+        if (total > IceMaxBeads || total > (now - p.StartAt) / (double)IceBeadMs + 25) return CommandResult.Fail("擠太快了");
+        var maxY = int.MinValue;
+        for (var i = 1; i < beads.Length; i += 3) maxY = Math.Max(maxY, beads[i]);
+        var cm = Math.Max(p.Cm, beads.Length > 0 ? IceCm(maxY) : 0);
+        if (cm > 5 + 1.4 * (now - p.StartAt) / 1000.0) return CommandResult.Fail("擠太快了");
+        p.Flat.AddRange(beads); p.Cm = cm;
+        if (status != 0) IceFinish(g, id, p, status, now);
         _dSelf.Add(id); _dLive = true;
         return CommandResult.Success;
+    }
+
+    /// <summary>A piece ends: a finished one may become the player's best; one that fell never counts.</summary>
+    static void IceFinish(IceG g, string id, IcePiece p, int status, long now)
+    {
+        p.Status = status;
+        if (status == 1 && p.Cm > 0 && p.Cm > (g.Best.TryGetValue(id, out var b) ? b.Cm : 0)) g.Best[id] = (p.Cm, IceArt(p.Flavor, p.Flat), now);
     }
 
     public CommandResult SubmitCircle(string connId, double[]? points)
@@ -152,8 +160,7 @@ public sealed partial class GameEngine
     {
         switch (_g)
         {
-            // everyone's swirl fell: no need to wait out the clock
-            case IceG g when now >= g.EndsAt || (IceFallen(g) is var f && f > 0 && f >= online): EndGame(); break;
+            case IceG g when now >= g.EndsAt: EndGame(); break;
             case CircleG g when now >= g.EndsAt: EndGame(); break;
             case DuelG g when now >= g.EndsAt || Math.Abs(g.Pos) >= 1: EndGame(); break;
             default: TickParty(now, online); break;
@@ -166,9 +173,10 @@ public sealed partial class GameEngine
         {
             case IceG g:
             {
-                var ids = IceOrder(g);
-                Award(ids, g.Swirls.Keys.ToList(), g.Mine);
-                return IceTop(g);
+                // pieces still being piped when time runs out count as finished
+                foreach (var (pid, p) in g.Pieces) if (p.Status == 0) IceFinish(g, pid, p, 1, Now);
+                Award(IceOrder(g), g.Pieces.Keys.ToList(), g.Mine);
+                return IceTop(g, live: false);
             }
             case CircleG g:
             {
@@ -193,15 +201,37 @@ public sealed partial class GameEngine
     }
 
     // ═══════════════════════ views ═══════════════════════
-    /// <summary>Most rings first; same count → whoever got there first.</summary>
-    List<string> IceOrder(IceG g) =>
-        g.Swirls.Where(kv => kv.Value.Rings.Length > 0).OrderByDescending(kv => kv.Value.Rings.Length).ThenBy(kv => kv.Value.At).Select(kv => kv.Key).ToList();
+    /// <summary>Best finished ice cream first; same height → whoever made it first.</summary>
+    static List<string> IceOrder(IceG g) => g.Best.OrderByDescending(kv => kv.Value.Cm).ThenBy(kv => kv.Value.At).Select(kv => kv.Key).ToList();
 
-    List<RankRow> IceTop(IceG g) => Rows(IceOrder(g), id => g.Swirls[id].Rings.Length / 2,
-        id => g.Swirls[id].Fallen ? "倒了" : null, id => g.Swirls[id].Rings);
+    /// <summary>
+    /// Top 10 by best finished height, or, while playing, by a taller piece still being piped.
+    /// Art rides along for the first `withArt` rows only, to keep live updates small.
+    /// </summary>
+    List<RankRow> IceTop(IceG g, bool live, int withArt = 10)
+    {
+        var rows = new List<(string Id, double Cm, long At, bool Pouring, Func<int[]> Art)>();
+        foreach (var (id, b) in g.Best) rows.Add((id, b.Cm, b.At, false, () => b.Art));
+        if (live)
+            foreach (var (id, p) in g.Pieces)
+            {
+                if (p.Status != 0 || p.Cm <= (g.Best.TryGetValue(id, out var b) ? b.Cm : 0)) continue;
+                var i = rows.FindIndex(r => r.Id == id); if (i >= 0) rows.RemoveAt(i);
+                rows.Add((id, p.Cm, p.StartAt, true, () => IceArt(p.Flavor, p.Flat)));
+            }
+        var list = new List<RankRow>();
+        foreach (var r in rows.OrderByDescending(r => r.Cm).ThenBy(r => r.At).Take(10))
+        {
+            if (!Players.TryGetValue(r.Id, out var pr)) continue;
+            var k = list.Count;
+            list.Add(new RankRow(k + 1, pr.Tag, r.Cm, r.Pouring ? "擠製中" : null, k < withArt ? r.Art() : null));
+        }
+        return list;
+    }
 
-    int IceHighest(IceG g) => g.Swirls.Count == 0 ? 0 : g.Swirls.Values.Max(v => v.Rings.Length / 2);
-    int IceFallen(IceG g) => g.Swirls.Values.Count(v => v.Fallen);
+    static double IceHighest(IceG g) =>
+        Math.Max(g.Best.Count == 0 ? 0 : g.Best.Values.Max(b => b.Cm), g.Pieces.Values.Where(p => p.Status == 0).Select(p => p.Cm).DefaultIfEmpty(0).Max());
+    static int IcePouring(IceG g) => g.Pieces.Values.Count(p => p.Status == 0);
 
     List<string> CircleOrder(CircleG g) =>
         g.Best.OrderByDescending(kv => kv.Value.Score).ThenBy(kv => kv.Value.At).Select(kv => kv.Key).ToList();
@@ -219,7 +249,7 @@ public sealed partial class GameEngine
 
     object? GameStateFun(string view) => _g switch
     {
-        IceG g => new { game = "icecream", sub = "running", swirl = true, endsAt = g.EndsAt, top10 = IceTop(g), players = g.Swirls.Count, fallen = IceFallen(g), highest = IceHighest(g) },
+        IceG g => new { game = "icecream", sub = "running", endsAt = g.EndsAt, top10 = IceTop(g, true, view == "host" ? 3 : 0), players = g.Pieces.Count, pouring = IcePouring(g), highest = IceHighest(g) },
         CircleG g => new { game = "circle", sub = "running", endsAt = g.EndsAt, top10 = CircleTop(g), best = view == "host" ? CircleBest(g) : new List<object>(), attempts = g.Attempts },
         DuelG g => new { game = "duel", sub = "running", endsAt = g.EndsAt, pos = g.Pos, teams = DuelTeamsView(g), mvp = DuelMvp(g, 5) },
         _ => GameStateParty(view),
@@ -227,7 +257,7 @@ public sealed partial class GameEngine
 
     object? LiveFun() => _g switch
     {
-        IceG g => new { game = "icecream", top10 = IceTop(g), players = g.Swirls.Count, fallen = IceFallen(g), highest = IceHighest(g) },
+        IceG g => new { game = "icecream", top10 = IceTop(g, true, 3), players = g.Pieces.Count, pouring = IcePouring(g), highest = IceHighest(g) },
         CircleG g => new { game = "circle", top10 = CircleTop(g), best = CircleBest(g), attempts = g.Attempts },
         DuelG g => new { game = "duel", pos = g.Pos, taps = g.Taps.ToArray(), mvp = DuelMvp(g, 5) },
         _ => LiveParty(),
@@ -241,8 +271,9 @@ public sealed partial class GameEngine
             {
                 var has = g.Mine.TryGetValue(id, out var m);
                 var idx = IceOrder(g).IndexOf(id);
-                var sw = g.Swirls.TryGetValue(id, out var st) ? st : ([], 0, false);
-                return new { game = "icecream", rings = sw.Rings, fallen = sw.Fallen,
+                var hasBest = g.Best.TryGetValue(id, out var b);
+                return new { game = "icecream", piece = g.Pieces.TryGetValue(id, out var pc) ? pc.No : 0,
+                    best = hasBest ? b.Cm : (double?)null, bestArt = hasBest && Phase.Kind == "roundResult" ? b.Art : null,
                     rank = has && m.Rank > 0 ? m.Rank : idx >= 0 ? idx + 1 : (int?)null, points = has ? m.Pts : (int?)null };
             }
             case CircleG g:

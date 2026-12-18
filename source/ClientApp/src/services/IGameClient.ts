@@ -40,7 +40,7 @@ export interface RankRow {
   value: number;
   detail?: string;
   /** the player's work, for games that show it on the results screen:
-   *  circle = the stroke [x0, y0, x1, y1, …] on a 0–1000 grid; icecream = the swirl's rings [c0, w0, c1, w1, …] (see ICE_*) */
+   *  circle = the stroke [x0, y0, x1, y1, …] on a 0–1000 grid; icecream = [flavour, x0, y0, z0, …] (see services/softServe) */
   art?: number[];
 }
 
@@ -86,11 +86,10 @@ export type LotteryState = {
   penPlayers?: PlayerTag[]; // host only
   winners?: PlayerTag[]; revealAt?: number;
 };
-/** Soft-serve swirl: one machine pours a continuous rope, players steer the cone to coil it into rings.
- *  A swirl is its rings bottom-up as [c0, w0, c1, w1, …] (centre and width, cone centre = 0). Once it
- *  falls the player is out; their score is the ring count just before it fell. */
+/** 擠冰淇淋: each player pipes ice creams (several per round); the best finished one counts.
+ *  Live rows show a piece still being piped too (detail 擠製中); value is the height in cm. */
 export type IcecreamState = {
-  game: 'icecream'; sub: 'running'; swirl: true; endsAt: number; top10: RankRow[]; players: number; fallen: number; highest: number;
+  game: 'icecream'; sub: 'running'; endsAt: number; top10: RankRow[]; players: number; pouring: number; highest: number;
 };
 export type HerdState = {
   game: 'herd'; sub: 'question' | 'reveal'; index: number; total: number; endsAt?: number; timeLimit: number;
@@ -138,7 +137,8 @@ export type SelfGame =
   | { game: 'shear'; snips: number; rank?: number; points?: number }
   | { game: 'wolf'; participant: boolean; alive: boolean; position: number; caughtReason?: 'moved-on-red' | 'idle' | 'cut'; points?: number }
   | { game: 'lottery'; inPool: boolean; won?: { prize: string } }
-  | { game: 'icecream'; rings: number[]; fallen: boolean; rank?: number; points?: number }
+  /** piece: the number of the latest ice cream the server has; best/bestArt: the best finished one */
+  | { game: 'icecream'; piece: number; best?: number; bestArt?: number[]; rank?: number; points?: number }
   | { game: 'herd'; index: number; choice?: number; inHerd?: boolean; points?: number; herdTotal: number }
   /** times[r]: 0 = no tap yet, -1 = false start, otherwise reaction time in ms */
   | { game: 'flash'; round: number; times: number[]; avg?: number; rank?: number; points?: number }
@@ -161,7 +161,7 @@ export type LivePatch =
   | { game: 'race'; lanes: RaceLane[]; finishers: number; participants: number }
   | { game: 'shear'; totalSnips: number; top10: RankRow[] }
   | { game: 'wolf'; alive: number; front: WolfRunner[] }
-  | { game: 'icecream'; top10: RankRow[]; players: number; fallen: number; highest: number }
+  | { game: 'icecream'; top10: RankRow[]; players: number; pouring: number; highest: number }
   | { game: 'circle'; top10: RankRow[]; best: CircleBest[]; attempts: number }
   | { game: 'duel'; pos: number; taps: [number, number]; mvp: RankRow[] };
 
@@ -245,8 +245,9 @@ export interface IGameClient {
   answerHerd(index: number, choice: number): Promise<CommandResult>;
   /** Flash: reaction time in ms for this round, or -1 for a tap before the light turned green. */
   submitFlash(round: number, ms: number): Promise<CommandResult>;
-  /** Ice cream: the whole swirl (see IcecreamState) after every finished ring; fallen = it just toppled. */
-  submitIcecream(rings: number[], fallen: boolean): Promise<CommandResult>;
+  /** Ice cream: the beads of piece `piece` from bead `from` on (see services/softServe), its flavour, and
+   *  status 0 still piping, 1 finished, 2 fell (doesn't count). A wrong `from` fails with 'resync:<n>'. */
+  submitIcecream(piece: number, from: number, beads: number[], flavor: number, status: 0 | 1 | 2): Promise<CommandResult>;
   /** Circle: one stroke resampled to 64 points, flattened [x0, y0, x1, y1, …] on a 0–1000 grid. */
   submitCircle(points: number[]): Promise<CommandResult>;
   /** Sent only when the value changes. */
@@ -287,45 +288,6 @@ export const GAME_NAMES: Record<GameId, string> = {
   circle: '一筆畫圓圈',
   duel: '魔杖對決',
 };
-
-// ───────── soft-serve swirl rules (Server/Game/GameEngine.Fun.cs mirrors these) ─────────
-// World units: the cone's rim is 124 wide; y grows upwards from the rim.
-/** thickness of the rope the machine pours */
-export const ICE_ROPE = 22;
-/** how much one ring adds to the height */
-export const ICE_RING_H = 18;
-/** half-width of the cone's rim, the first ring's support */
-export const ICE_RIM = 62;
-/** a ring can carry at most this × its width in height above it before it buckles */
-export const ICE_ASPECT = 4;
-/** rope poured per second */
-export const ICE_FLOW = 70;
-export const ICE_MAX_RINGS = 60;
-/** rope a ring of width w needs: most of one pass across (the rope stretches a little), at least a small coil */
-export const iceRopeFor = (w: number) => Math.max(0.8 * (w - ICE_ROPE), ICE_ROPE * 1.2);
-
-/**
- * Whether a swirl (rings as [c0, w0, c1, w1, …]) stands. It falls when the rings above any level lean
- * past that level's edge (the cone rim for the bottom ring), or when a level carries more than
- * ICE_ASPECT × its width of swirl above it: wide at the bottom and narrowing upwards is what stands.
- */
-export function iceStands(rings: number[]): boolean { return iceFallReason(rings) === null; }
-
-/** Why a swirl falls: 'lean' (tipped past an edge), 'slender' (a ring too narrow for what is on it), or null. */
-export function iceFallReason(rings: number[]): 'lean' | 'slender' | null {
-  const n = rings.length / 2;
-  // suffix sums so the centre of mass above each level is O(1)
-  const sw = new Array<number>(n + 1).fill(0), swc = new Array<number>(n + 1).fill(0);
-  for (let i = n - 1; i >= 0; i--) { sw[i] = sw[i + 1] + rings[2 * i + 1]; swc[i] = swc[i + 1] + rings[2 * i + 1] * rings[2 * i]; }
-  for (let k = -1; k < n - 1; k++) {
-    const above = k + 1;
-    const com = swc[above] / sw[above];
-    const c = k < 0 ? 0 : rings[2 * k], half = k < 0 ? ICE_RIM : rings[2 * k + 1] / 2;
-    if (Math.abs(com - c) > half) return 'lean';
-    if (k >= 0 && (n - 1 - k) * ICE_RING_H > ICE_ASPECT * rings[2 * k + 1]) return 'slender';
-  }
-  return null;
-}
 
 /** Is a practice run (or its results) on screen? */
 export const isTrial = (p: Phase | null | undefined) =>

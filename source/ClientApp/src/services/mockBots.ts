@@ -1,12 +1,15 @@
 // Simulated players for mock previews, so the host walls, lanes and pen have life.
 import type { GameEngine } from './gameEngine';
 import { type Choice } from './IGameClient';
-import { botNextRing } from './swirlBot';
+import { BEAD_MS, Swirl, botAim, packBeads } from './softServe';
+
+/** a bot's ice cream in progress */
+interface BotPiece { no: number; sim: Swirl; startAt: number; stopAt: number; sent: number; lastSend: number; seed: number; flavor: number; over: number }
 
 const SURNAMES = '陳林黃張李王吳劉蔡楊許鄭謝郭洪曾邱廖賴周';
 const GIVEN = ['怡君', '志豪', '雅婷', '家豪', '淑芬', '建宏', '佳穎', '宗翰', '惠雯', '俊傑', '雅雯', '冠廷', '詩涵', '承恩', '欣怡', '柏翰'];
 
-interface Bot { conn: string; id: string; skill: number; react: number; batchSeq: number; acc: number; lastSend: number; plan: Map<string, number> }
+interface Bot { conn: string; id: string; skill: number; react: number; batchSeq: number; acc: number; lastSend: number; plan: Map<string, number>; ice?: BotPiece }
 
 export class MockBots {
   private bots: Bot[] = [];
@@ -52,7 +55,7 @@ export class MockBots {
       this.toJoin--;
     }
     const g = e.g;
-    if (!g || e.phase.kind !== 'playing') { for (const b of this.bots) b.plan.clear(); return; }
+    if (!g || e.phase.kind !== 'playing') { for (const b of this.bots) { b.plan.clear(); b.ice = undefined; } return; }
 
     for (const b of this.bots) {
       switch (g.game) {
@@ -86,15 +89,27 @@ export class MockBots {
           break;
         }
         case 'icecream': {
-          // pipe one ring at a time, wide at the bottom and narrowing, wobble shrinks with skill
-          const at = b.plan.get('ice') ?? b.plan.set('ice', now + 1500 + Math.random() * 2500).get('ice')!;
-          if (now < at || now >= g.endsAt) break;
-          const sw = g.swirls.get(b.id);
-          if (sw?.fallen) break;
-          const rings = sw?.rings ?? [];
-          const next = botNextRing(rings, b.skill);
-          if (next.fallen) e.submitIcecream(b.conn, rings, true);
-          else { e.submitIcecream(b.conn, next.rings, false); b.plan.set('ice', now + next.ms); }
+          // circle wide, spiral in, let go after a while; another piece if time allows
+          let p = b.ice;
+          if (!p || (p.over && now - p.over > 2500 && g.endsAt - now > 15_000)) {
+            const start = b.plan.get('ice') ?? b.plan.set('ice', now + 500 + Math.random() * 2500).get('ice')!;
+            if (now < start) break;
+            b.ice = p = { no: (p?.no ?? 0) + 1, sim: new Swirl(), startAt: now, stopAt: now + (14 + b.skill * 22 + Math.random() * 6) * 1000,
+              sent: 0, lastSend: now, seed: Math.random() * 3, flavor: Math.floor(Math.random() * 3), over: 0 };
+          }
+          if (p.over) break;
+          let status: 0 | 1 | 2 = 0;
+          while (!status && p.sim.beads.length < (now - p.startAt) / BEAD_MS) {
+            const a = botAim((p.sim.beads.length * BEAD_MS) / 1000, b.skill, p.seed);
+            const r = p.sim.lay(a.x, a.z);
+            if (r === 'full') status = 1; else if (r !== 'ok') status = 2;
+          }
+          if (!status && (now >= p.stopAt || now >= g.endsAt - 300)) status = 1;
+          if (status || now - p.lastSend >= 1000) {
+            e.submitIcecream(b.conn, p.no, p.sent, packBeads(p.sim.beads.slice(p.sent)), p.flavor, status);
+            p.sent = p.sim.beads.length; p.lastSend = now;
+            if (status) p.over = now;
+          }
           break;
         }
         case 'herd': {

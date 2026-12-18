@@ -111,7 +111,10 @@ public sealed partial class GameEngine
         seq = _seq,
         serverTime = Now,
         roomCode = RoomCode,
-        phase = Phase,
+        // phones never draw the results' artwork, so their copy goes without it
+        phase = view == "player" && Phase.Top10?.Any(r => r.Art != null) == true
+            ? new Phase { Kind = Phase.Kind, Game = Phase.Game, EndsAt = Phase.EndsAt, Top10 = Phase.Top10.Select(r => r with { Art = null }).ToList(), Movers = Phase.Movers, Trial = Phase.Trial }
+            : Phase,
         game = GameState(view),
         counts = new { registered = Players.Count, online = OnlineIds().Count },
         stages = _stages,

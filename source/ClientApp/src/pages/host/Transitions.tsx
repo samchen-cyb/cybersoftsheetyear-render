@@ -5,7 +5,8 @@ import { Sheep } from '../../components/svg/Sheep';
 import { WolfHead } from '../../components/svg/Wolf';
 import { EarTag, Fence, QuizShape, Scissors } from '../../components/svg/Props';
 import { Zap } from 'lucide-react';
-import { Doodle, SoftServe, Wand, WizardHat } from '../../components/svg/Fun';
+import { Doodle, Wand, WizardHat } from '../../components/svg/Fun';
+import { SwirlImage, artTop } from '../../components/SwirlImage';
 import { RULES } from '../../lib/rules';
 import { GAME_NAMES, isTrial, stageOf, type GameId, type RankRow } from '../../services/IGameClient';
 import { sfx } from './sound';
@@ -18,7 +19,7 @@ function Illustration({ game }: { game: GameId }) {
     case 'shear': return <div className="relative"><Sheep tagColor={5} className="w-full" /><Scissors open={0.6} className="absolute -bottom-[10%] -left-[10%] w-1/2" /></div>;
     case 'wolf': return <WolfHead view="front" eyes="red" className="w-full" />;
     case 'lottery': return <div className="flex items-end"><WolfHead view="front" eyes="open" jaw className="w-1/2" /><Sheep pose="startled" tagColor={1} className="w-1/2" /></div>;
-    case 'icecream': return <SoftServe rings={SWIRL_DEMO} tagColor={1} className="mx-auto h-[46cqh]" />;
+    case 'icecream': return <SwirlImage className="mx-auto h-[46cqh]" alt="示範霜淇淋" />;
     case 'herd': return (
       <div className="flex items-end justify-center">
         <Sheep pose="walk" tagColor={3} className="w-[38%]" /><Sheep pose="walk" tagColor={5} className="-ml-[8%] w-[38%]" /><Sheep pose="idle" tagColor={1} className="-ml-[8%] w-[38%]" />
@@ -42,7 +43,6 @@ function Illustration({ game }: { game: GameId }) {
 }
 
 // a textbook swirl for the rules card: wide base, narrowing to a curl
-const SWIRL_DEMO = [0, 150, 4, 132, -2, 116, 3, 100, -1, 86, 2, 72, 0, 58, 2, 44, 0, 32];
 
 // a hand-drawn-looking demo circle for the rules card
 const CIRCLE_DEMO = Array.from({ length: 64 }, (_, i) => {
@@ -117,7 +117,7 @@ const VALUE_UNIT: Record<GameId, (r: RankRow) => string> = {
   shear: r => `${r.value} 撮`,
   wolf: r => `${r.value} 步`,
   lottery: r => `${r.value}`,
-  icecream: r => `${r.value} 圈${r.detail ? `・${r.detail}` : ''}`,
+  icecream: r => `${r.value.toFixed(1)} cm${r.detail ? `・${r.detail}` : ''}`,
   circle: r => `${r.value.toFixed(1)} 分`,
   duel: r => `${r.value} 次${r.detail ? `・${r.detail}` : ''}`,
 };
@@ -172,10 +172,10 @@ export function RoundResultView({ game, rows }: { game: GameId; rows: RankRow[] 
 }
 
 /** The player's work: their circle or their ice-cream tower. */
-function Art({ game, row, minScoops, className }: { game: GameId; row: RankRow; minScoops: number; className?: string }) {
+function Art({ game, row, minTop, className }: { game: GameId; row: RankRow; minTop: number; className?: string }) {
   if (!row.art?.length) return <div className={className} />;
   return game === 'icecream'
-    ? <SoftServe rings={row.art} tagColor={row.player.tagColor} minRings={minScoops} className={className} />
+    ? <SwirlImage art={row.art} minTop={minTop} className={className} alt={`${row.player.nickname} 的霜淇淋`} />
     : <Doodle points={row.art} className={className} />;
 }
 
@@ -186,7 +186,7 @@ function Art({ game, row, minScoops, className }: { game: GameId; row: RankRow; 
 function ArtResultView({ game, rows }: { game: GameId; rows: RankRow[] }) {
   const st = useStageTitle(game);
   const trial = isTrial(useGame().snapshot?.phase);
-  const tallest = game === 'icecream' ? Math.max(6, ...rows.map(r => (r.art?.length ?? 0) / 2)) : 0;
+  const tallest = game === 'icecream' ? artTop(rows.map(r => r.art)) : 0;
   const podium = [rows[1], rows[0], rows[2]];
   return (
     <div className="flex h-full flex-col px-[3%]">
@@ -195,7 +195,7 @@ function ArtResultView({ game, rows }: { game: GameId; rows: RankRow[] }) {
         {podium.map((r, i) => r ? (
           <div key={r.player.id} className="paper flex h-full w-[26%] min-h-0 flex-col items-center px-[1.5cqh] pb-[1cqh] pt-[1.5cqh] text-on"
             style={{ height: ['92%', '100%', '86%'][i], background: i === 1 ? 'var(--paper-grain), var(--c-gold)' : undefined, animation: `card-in .6s var(--ease-pop) ${[0.3, 0.6, 0][i]}s both` }}>
-            <Art game={game} row={r} minScoops={tallest} className="min-h-0 w-full flex-1" />
+            <Art game={game} row={r} minTop={tallest} className="min-h-0 w-full flex-1" />
             <span className="mt-[1cqh] flex max-w-full items-center gap-[1cqh]" style={{ fontSize: 'var(--fs-host-body)' }}>
               <span className="num-tab grid size-[5cqh] shrink-0 place-items-center rounded-full border-[3px] border-line bg-gold font-black">{r.rank}</span>
               <EarTag color={r.player.tagColor} className="min-stroke h-[3.8cqh] shrink-0" />
@@ -210,7 +210,7 @@ function ArtResultView({ game, rows }: { game: GameId; rows: RankRow[] }) {
           {rows.slice(3).map((r, i) => (
             <div key={r.player.id} className="paper flex min-h-0 flex-col items-center px-[0.8cqh] pb-[0.6cqh] pt-[1cqh] text-on"
               style={{ animation: `card-in .4s var(--ease-pop) ${0.9 + i * 0.06}s both`, fontSize: 'var(--fs-host-meta)' }}>
-              <Art game={game} row={r} minScoops={tallest} className="min-h-0 w-full flex-1" />
+              <Art game={game} row={r} minTop={tallest} className="min-h-0 w-full flex-1" />
               <span className="mt-[0.6cqh] flex max-w-full items-center gap-[0.6cqh]">
                 <span className="num-tab grid h-[3.6cqh] min-w-[3.6cqh] shrink-0 place-items-center rounded-full border-[3px] border-line bg-gold px-[0.3cqh]">{r.rank}</span>
                 <span className="truncate font-black">{r.player.nickname}</span>
