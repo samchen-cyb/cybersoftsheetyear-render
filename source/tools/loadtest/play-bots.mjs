@@ -32,13 +32,14 @@ const PREFIX = String(opt('prefix', 'BOT')).toUpperCase();
 const SAVE = `bots-${new URL(BASE).host.replace(/[^a-z0-9.-]/gi, '_')}.json`;
 
 // ───────────────────────────── stats ─────────────────────────────
-const stats = { calls: 0, errors: 0, totalMs: 0, maxMs: 0, joinFail: 0, lastError: '' };
+const stats = { calls: 0, errors: 0, rejected: 0, totalMs: 0, maxMs: 0, joinFail: 0, lastError: '', lastReject: '' };
 function track(promise) {
   const t = performance.now();
   stats.calls++;
   return promise.then(r => {
     const ms = performance.now() - t;
     stats.totalMs += ms; stats.maxMs = Math.max(stats.maxMs, ms);
+    if (r && r.ok === false) { stats.rejected++; stats.lastReject = r.error ?? ''; }
     return r;
   }, e => { stats.errors++; stats.lastError = e?.message ?? String(e); return null; });
 }
@@ -211,27 +212,7 @@ class Bot {
         break;
       }
       case 'icecream':
-        if (g.pouring !== undefined) {
-          // 3D soft-serve: one piece at a time, beads sent about once a second, then finish (or fall)
-          let p = this.mem.get('piece');
-          const left = g.endsAt - (now + this.offset);
-          if (!p || (p.over && now - p.over > 2500 && left > 15_000)) {
-            if (left < 3000) break;
-            if (!p && !this.mem.has('iceAt')) this.mem.set('iceAt', now + rand(500, 3000));
-            if (!p && now < this.mem.get('iceAt')) break;
-            p = { no: (p?.no ?? 0) + 1, start: now, sent: 0, last: 0, stop: now + rand(12, 40) * 1000, fall: Math.random() < 0.15, seed: rand(0, 6), flavor: pick(3), over: 0 };
-            this.mem.set('piece', p);
-          }
-          if (p.over || now - p.last < 1000) break;
-          const due = Math.min(1000, Math.floor((now - p.start) / 45));
-          const end = now >= p.stop || left < 400;
-          const status = end ? (p.fall ? 2 : 1) : 0;
-          const beads = spiralBeads(p.sent, due, this.skill, p.seed);
-          p.last = now;
-          this.invoke('SubmitIcecream', p.no, p.sent, beads, p.flavor, status);
-          p.sent = due;
-          if (status) p.over = now;
-        } else if (g.swirl) {
+        if (g.swirl) {
           // soft-serve swirl: pipe a ring at a time until it falls or time runs out
           if (this.mem.get('fallen') || now + this.offset >= g.endsAt) break;
           once('sw' + (this.mem.get('swN') ?? 0), this.mem.get('swWait') ?? rand(1500, 4000), () => {
@@ -245,6 +226,31 @@ class Bot {
         } else if (typeof g.target === 'number') {
           // older build: squeeze to the target line and hand it in
           once('ice', rand(3000, 15000), () => this.invoke('SubmitIcecream', Math.max(5, g.target + (Math.random() - 0.45) * 30 * (1.2 - this.skill)), true));
+        } else {
+          // 3D soft-serve: one piece at a time, beads sent about once a second, then finish (or fall)
+          let p = this.mem.get('piece');
+          const left = g.endsAt - (now + this.offset);
+          if (!p || (p.over && now - p.over > 2500 && left > 15_000)) {
+            if (left < 3000) break;
+            if (!p && !this.mem.has('iceAt')) this.mem.set('iceAt', now + rand(500, 3000));
+            if (!p && now < this.mem.get('iceAt')) break;
+            p = { no: (p?.no ?? 0) + 1, start: now, sent: 0, last: 0, stop: now + rand(12, 40) * 1000, fall: Math.random() < 0.15, seed: rand(0, 6), flavor: pick(3), over: 0 };
+            this.mem.set('piece', p);
+          }
+          if (p.over || p.busy || now - p.last < 1000) break;
+          const due = Math.min(1000, Math.floor((now - p.start) / 45));
+          const end = now >= p.stop || left < 400;
+          const status = end ? (p.fall ? 2 : 1) : 0;
+          const from = p.sent;
+          p.last = now; p.busy = true;
+          // only move on once the server took the beads; a slow or rejected batch is sent again next second
+          void this.invoke('SubmitIcecream', p.no, from, spiralBeads(from, due, this.skill, p.seed), p.flavor, status).then(r => {
+            p.busy = false;
+            if (r?.ok) { p.sent = due; if (status) p.over = Date.now(); return; }
+            const m = /^resync:(\d+)$/.exec(r?.error ?? '');
+            if (m) p.sent = Number(m[1]);
+            else if (r?.error === '這一份已經結束了' || r?.error === '現在不能擠冰淇淋') p.over = Date.now();
+          });
         }
         break;
       case 'circle': {
@@ -312,8 +318,8 @@ const report = setInterval(() => {
   const s = bots.find(b => b.snap)?.snap;
   const phase = !s ? '—' : s.phase.kind === 'playing' ? `進行中：${s.game?.game}${s.game?.sub ? ' ' + s.game.sub : ''}` : s.phase.kind;
   const avg = stats.calls ? Math.round(stats.totalMs / Math.max(1, stats.calls - stats.errors)) : 0;
-  console.log(`[${new Date().toLocaleTimeString('zh-TW', { hour12: false })}] 在線 ${online}/${COUNT}｜進場失敗 ${stats.joinFail}｜呼叫 ${stats.calls} 次，平均 ${avg} ms，最慢 ${Math.round(stats.maxMs)} ms，錯誤 ${stats.errors}｜${phase}${stats.lastError ? `｜最後錯誤：${stats.lastError.slice(0, 60)}` : ''}`);
-  stats.maxMs = 0; stats.lastError = '';
+  console.log(`[${new Date().toLocaleTimeString('zh-TW', { hour12: false })}] 在線 ${online}/${COUNT}｜進場失敗 ${stats.joinFail}｜呼叫 ${stats.calls} 次，平均 ${avg} ms，最慢 ${Math.round(stats.maxMs)} ms，錯誤 ${stats.errors}｜被拒 ${stats.rejected}｜${phase}${stats.lastError ? `｜最後錯誤：${stats.lastError.slice(0, 60)}` : ''}${stats.lastReject ? `｜最後被拒：${stats.lastReject.slice(0, 30)}` : ''}`);
+  stats.maxMs = 0; stats.lastError = ''; stats.lastReject = '';
 }, 5000);
 
 process.on('SIGINT', async () => {

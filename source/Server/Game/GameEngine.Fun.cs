@@ -6,6 +6,7 @@ public sealed partial class GameEngine
     // soft-serve (same numbers as ClientApp/src/services/softServe.ts and gameEngine.ts)
     const int IceMaxBeads = 1100, IceBeadMs = 45, IceBeadScale = 1000;
     const long IceMs = 60_000;      // a round: several ice creams of up to 45 s each
+    const long IceSlackMs = 3000;   // network jitter allowed when checking how fast an ice cream grows
     const double DuelPush = 3;      // beam sensitivity: 3 × relative lead in taps per member
     public static readonly string[] DuelTeams = ["金羊學院", "藍月學院"];
     static int DuelTeamOf(int tagNo) => tagNo % 2 == 1 ? 0 : 1;
@@ -79,12 +80,13 @@ public sealed partial class GameEngine
         else if (no < p.No || p.Status != 0) return CommandResult.Fail("這一份已經結束了");
         else if (from * 3 != p.Flat.Count) return CommandResult.Fail("resync:" + p.Flat.Count / 3);
         var total = (p.Flat.Count + beads.Length) / 3;
-        // the machine lays one bead every IceBeadMs; a tower can't grow faster than about 1 cm a second
-        if (total > IceMaxBeads || total > (now - p.StartAt) / (double)IceBeadMs + 25) return CommandResult.Fail("擠太快了");
+        // the machine lays one bead every IceBeadMs; a tower can't grow faster than about 1 cm a second.
+        // IceSlackMs covers a first message that took longer to arrive than the later ones (slow phone network).
+        if (total > IceMaxBeads || total > (now - p.StartAt + IceSlackMs) / (double)IceBeadMs) return CommandResult.Fail("擠太快了");
         var maxY = int.MinValue;
         for (var i = 1; i < beads.Length; i += 3) maxY = Math.Max(maxY, beads[i]);
         var cm = Math.Max(p.Cm, beads.Length > 0 ? IceCm(maxY) : 0);
-        if (cm > 5 + 1.4 * (now - p.StartAt) / 1000.0) return CommandResult.Fail("擠太快了");
+        if (cm > 5 + 1.4 * (now - p.StartAt + IceSlackMs) / 1000.0) return CommandResult.Fail("擠太快了");
         p.Flat.AddRange(beads); p.Cm = cm;
         if (status != 0) IceFinish(g, id, p, status, now);
         _dSelf.Add(id); _dLive = true;

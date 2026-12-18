@@ -12,7 +12,8 @@ import { BEAD_MS, BEAD_SCALE, MAX_BEADS, ROPE_R, artOf } from './softServe';
 import { circleScore } from '../lib/circleScore';
 
 const DEFAULT_STAGES = (): Stage[] => GAME_ORDER.map(g => ({ id: g, game: g }));
-const ICE_MS = 60_000;      // a round: several ice creams of up to 45 s each
+const ICE_MS = 60_000;
+const ICE_SLACK_MS = 3000;  // network jitter allowed when checking how fast an ice cream grows      // a round: several ice creams of up to 45 s each
 const HERD_PTS = 20;       // per question, for picking the majority
 const HERD_MS = 10_000;
 const FLASH_ROUNDS = 5, FLASH_TRIAL_ROUNDS = 2, FLASH_GO_MS = 2500, FLASH_BETWEEN_MS = 3000;
@@ -270,12 +271,13 @@ export class GameEngine {
     else if (p.status !== 0) return fail('這一份已經結束了');
     else if (from * 3 !== p.flat.length) return fail('resync:' + p.flat.length / 3);
     const total = (p.flat.length + beads.length) / 3;
-    // the machine lays one bead every BEAD_MS; a tower can't grow faster than about 1 cm a second
-    if (total > MAX_BEADS || total > (now - p.startAt) / BEAD_MS + 25) return fail('擠太快了');
+    // the machine lays one bead every BEAD_MS; a tower can't grow faster than about 1 cm a second.
+    // ICE_SLACK_MS covers a first message that took longer to arrive than the later ones (slow phone network).
+    if (total > MAX_BEADS || total > (now - p.startAt + ICE_SLACK_MS) / BEAD_MS) return fail('擠太快了');
     let maxY = -Infinity;
     for (let i = 1; i < beads.length; i += 3) maxY = Math.max(maxY, beads[i]);
     const cm = Math.max(p.cm, beads.length ? iceCm(maxY) : 0);
-    if (cm > 5 + 1.4 * (now - p.startAt) / 1000) return fail('擠太快了');
+    if (cm > 5 + 1.4 * (now - p.startAt + ICE_SLACK_MS) / 1000) return fail('擠太快了');
     p.flat.push(...beads); p.cm = cm;
     if (status) this.iceFinish(g, id, p, status as 1 | 2, now);
     this.dSelf.add(id); this.dLive = true;
