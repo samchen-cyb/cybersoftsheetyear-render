@@ -12,3 +12,6 @@ source/publish/
 # the Vite mode files only hold mock / dev switches, no secrets
 !source/ClientApp/.env
 !source/ClientApp/.env.mock
+source/tools/loadtest/node_modules/
+# bot identities hold login tokens for the server they ran against
+source/tools/loadtest/bots-*.json

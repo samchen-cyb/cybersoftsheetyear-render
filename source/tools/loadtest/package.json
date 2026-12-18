@@ -1,0 +1,9 @@
+{
+  "name": "yeg-loadtest",
+  "private": true,
+  "type": "module",
+  "description": "尾牙牧場壓力測試：放一群機器羊跟真人一起玩",
+  "scripts": { "bots": "node play-bots.mjs" },
+  "engines": { "node": ">=18" },
+  "dependencies": { "@microsoft/signalr": "^11.0.0" }
+}
