@@ -12,5 +12,8 @@ public static class DefaultHerd
         Q("h05", "開會開到一半，你最常在？", "認真做筆記", "默默點頭", "偷回訊息", "想晚餐吃什麼"),
     ];
 
+    /// <summary>練習用的示範題</summary>
+    public static List<HerdQuestion> Demo() => [Q("demo", "試玩題：粽子你吃哪一派？", "北部粽", "南部粽")];
+
     static HerdQuestion Q(string id, string text, params string[] options) => new() { Id = id, Text = text, Options = options };
 }

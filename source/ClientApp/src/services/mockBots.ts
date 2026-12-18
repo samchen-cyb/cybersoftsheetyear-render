@@ -67,7 +67,7 @@ export class MockBots {
             const key = 'q' + g.index;
             const at = b.plan.get(key) ?? b.plan.set(key, now + 900 + Math.random() * 7500).get(key)!;
             if (now >= at) {
-              const q = e.quiz[g.index];
+              const q = g.bank[g.index];
               const c = (Math.random() < .62 * b.skill + .2 ? q.answer : Math.floor(Math.random() * 4)) as Choice;
               e.answerQuiz(b.conn, g.index, c);
             }

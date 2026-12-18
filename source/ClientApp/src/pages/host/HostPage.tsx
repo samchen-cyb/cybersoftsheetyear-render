@@ -3,7 +3,7 @@ import { Maximize, Minimize, Music, Volume2, VolumeX } from 'lucide-react';
 import { useGame } from '../../hooks/useGame';
 import { GrassLayers, EarTag } from '../../components/svg/Props';
 import { StatusLight } from '../../components/ui';
-import { stageOf, type Phase } from '../../services/IGameClient';
+import { isTrial, stageOf, type Phase } from '../../services/IGameClient';
 import { musicPref, soundPref } from '../../lib/storage';
 import { mute, unlock } from './sound';
 import { isPreviewFrame, unlockAudio } from './audio';
@@ -36,6 +36,12 @@ export default function HostPage() {
     <div className="theme-host relative h-dvh w-screen overflow-hidden text-on-canvas" style={{ background: 'var(--canvas)' }}>
       <div className="absolute left-0 top-1/2 w-full -translate-y-1/2" style={{ height: 'min(100dvh, 56.25vw)', containerType: 'size' }}>
         <TopRail phase={snapshot?.phase} stage={stageOf(snapshot)} />
+        {isTrial(snapshot?.phase) && (
+          <div className="pointer-events-none absolute left-1/2 z-20 -translate-x-1/2 rounded-full border-[3px] border-line px-[3cqh] font-black text-ink"
+            style={{ top: 'calc(var(--host-rail) * 0.18)', background: 'var(--c-caution)', fontSize: 'var(--fs-host-body)', boxShadow: 'var(--shadow-hard)' }}>
+            試玩局・不計分
+          </div>
+        )}
         <div className="absolute inset-x-0" style={{ top: 'var(--host-rail)', bottom: 'var(--host-safe-b)' }}>
           <div className="mx-auto h-full w-full" style={{ maxWidth: '200cqh' }}>
             {snapshot ? <Stage /> : <Center><span style={{ fontSize: 'var(--fs-host-h2)' }}>連線到牧場中…</span></Center>}

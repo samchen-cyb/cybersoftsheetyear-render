@@ -14,7 +14,10 @@ const DEFAULT_STAGES = (): Stage[] => GAME_ORDER.map(g => ({ id: g, game: g }));
 const ICE_MS = 30_000;
 const HERD_PTS = 20;       // per question, for picking the majority
 const HERD_MS = 10_000;
-const FLASH_ROUNDS = 5, FLASH_GO_MS = 2500, FLASH_BETWEEN_MS = 3000;
+const FLASH_ROUNDS = 5, FLASH_TRIAL_ROUNDS = 2, FLASH_GO_MS = 2500, FLASH_BETWEEN_MS = 3000;
+/** practice runs use demo questions so the real ones stay secret */
+const DEMO_QUIZ: QuizQuestion[] = [{ id: 'demo', text: '試玩題：綿羊會游泳嗎？', options: ['會', '不會', '只會狗爬式', '只在夢裡'], answer: 0 }];
+const DEMO_HERD: HerdQuestion[] = [{ id: 'demo', text: '試玩題：粽子你吃哪一派？', options: ['北部粽', '南部粽'] }];
 const FLASH_MIN_MS = 100, FLASH_MAX_MS = 2500, FLASH_MISS_MS = 1000, FLASH_BEST_OF = 3;
 const flashWait = () => 2000 + Math.floor(Math.random() * 3001); // red for 2–5 s, never announced
 const DUEL_PUSH = 3;       // beam sensitivity: 3 × relative lead in taps per member
@@ -36,14 +39,14 @@ const FLOCK_LEAD_MS = 2400;
 
 type CountG = { game: 'count'; sub: 'flock' | 'answer' | 'reveal'; endsAt?: number; actual: number; jumps: Jump[]; startAt: number;
   guesses: Map<string, { v: number; at: number }>; top10: RankRow[]; mine: Map<string, { rank: number; pts: number }> };
-type QuizG = { game: 'quiz'; sub: 'question' | 'reveal'; index: number; qStart: number; endsAt?: number;
+type QuizG = { game: 'quiz'; bank: QuizQuestion[]; sub: 'question' | 'reveal'; index: number; qStart: number; endsAt?: number;
   answers: Map<string, { c: Choice; ms: number }>; totals: Map<string, number>; lastPts: Map<string, number>;
   dist: [number, number, number, number] };
 type RaceG = { game: 'race'; mode: 'shake' | 'tap'; goal: number; rate: number; startAt: number; endsAt: number;
   counts: Map<string, number>; raw: Map<string, number>; order: string[]; seqs: Map<string, number>; mine: Map<string, { rank: number; pts: number }> };
 type ShearG = { game: 'shear'; startAt: number; endsAt: number; counts: Map<string, number>; raw: Map<string, number>; total: number; woolPerSheep: number;
   rate: number; seqs: Map<string, number>; mine: Map<string, { rank: number; pts: number }> };
-type WolfG = { game: 'wolf'; sub: 'green' | 'yellow' | 'red'; lightStart: number; lightEndsAt: number; round: number;
+type WolfG = { game: 'wolf'; sub: 'green' | 'yellow' | 'red'; lightStart: number; lightEndsAt: number; round: number; maxRounds: number;
   participants: Set<string>; alive: Set<string>; pos: Map<string, number>; since: Map<string, number>; moved: Set<string>;
   reasons: Map<string, 'moved-on-red' | 'idle' | 'cut'>; cycleCaught: string[]; redChecked: boolean; caughtRecent: string[];
   mine: Map<string, { rank: number; pts: number }>; target: number };
@@ -54,7 +57,7 @@ type IceG = { game: 'icecream'; startAt: number; endsAt: number;
 type HerdG = { game: 'herd'; questions: HerdQuestion[]; sub: 'question' | 'reveal'; index: number; qStart: number; endsAt?: number;
   answers: Map<string, { c: number; ms: number }>; totals: Map<string, number>; totalMs: Map<string, number>;
   lastPts: Map<string, number>; dist: number[]; majority: number[] };
-type FlashG = { game: 'flash'; sub: 'wait' | 'go' | 'between'; round: number; goAt: number; goStart: number; endsAt?: number;
+type FlashG = { game: 'flash'; sub: 'wait' | 'go' | 'between'; round: number; total: number; goAt: number; goStart: number; endsAt?: number;
   times: Map<string, number[]>; roundTop: RankRow[]; mine: Mine };
 type CircleG = { game: 'circle'; startAt: number; endsAt: number; attempts: number;
   best: Map<string, { score: number; points: number[]; at: number }>; last: Map<string, number>; tries: Map<string, number>; mine: Mine };
@@ -250,7 +253,7 @@ export class GameEngine {
     if (!id) return fail('請先進場');
     if (g?.game !== 'flash' || this.phase.kind !== 'playing' || round !== g.round || g.sub === 'between') return fail('這一輪已經結束了');
     let t = g.times.get(id);
-    if (!t) { t = new Array<number>(FLASH_ROUNDS).fill(0); g.times.set(id, t); }
+    if (!t) { t = new Array<number>(g.total).fill(0); g.times.set(id, t); }
     if (t[round - 1] !== 0) return fail('這一輪已經按過了');
     // a tap while the server still shows red, or one faster than humanly possible, is a false start
     t[round - 1] = g.sub === 'wait' || !(ms >= FLASH_MIN_MS) ? -1 : Math.min(Math.round(ms), FLASH_MAX_MS);
@@ -384,6 +387,11 @@ export class GameEngine {
         if (!cur) return fail('請先選擇關卡');
         if (busy) return fail('關卡進行中');
         return this.setPhase({ kind: 'rules', game: cur });
+      case 'startTrial': {
+        if (p.kind !== 'rules') return fail('請先顯示規則');
+        if (p.game === 'lottery') return fail('抽獎沒有試玩');
+        return this.setPhase({ kind: 'countdown', game: p.game, endsAt: Date.now() + COUNTDOWN_MS, trial: true });
+      }
       case 'startCountdown': {
         if (p.kind !== 'rules') return fail('請先顯示規則');
         if (p.game === 'lottery') { this.startGame('lottery'); return ok(); }
@@ -506,7 +514,7 @@ export class GameEngine {
         }
         if (g.game === 'quiz') {
           if (g.sub === 'question') { this.quizReveal(); return ok(); }
-          if (g.index + 1 < this.quiz.length) { this.quizNext(); return ok(); }
+          if (g.index + 1 < g.bank.length) { this.quizNext(); return ok(); }
           this.endGame(); return ok();
         }
         if (g.game === 'herd') {
@@ -519,7 +527,10 @@ export class GameEngine {
           return this.lotteryDraw();
         }
         this.endGame(); return ok();
-      case 'roundResult': this.showLeaderboard(); return ok();
+      case 'roundResult':
+        // after a practice run, back to the same rules card for the real thing
+        if (p.trial) { this.g = null; return this.setPhase({ kind: 'rules', game: p.game }); }
+        this.showLeaderboard(); return ok();
       case 'leaderboard': {
         const next = this.stages.find(x => !this.completed.has(x.id));
         if (!next) { this.current = null; return this.setPhase({ kind: 'lobby' }); }
@@ -547,13 +558,18 @@ export class GameEngine {
     return ok();
   }
 
+  /** true while a practice run (or its results) is on screen */
+  private get trial() { const p = this.phase; return (p.kind === 'countdown' || p.kind === 'playing' || p.kind === 'roundResult') && !!p.trial; }
+
   private startGame(game: GameId) {
+    const trial = this.trial;
+    const T = trial ? { trial: true as const } : {};
     const now = Date.now();
     this.roundPoints.clear();
     const online = this.onlineIds();
     switch (game) {
       case 'count': {
-        const actual = 38 + Math.floor(Math.random() * 25);
+        const actual = trial ? 12 + Math.floor(Math.random() * 8) : 38 + Math.floor(Math.random() * 25); // practice: a short flock
         const jumps: Jump[] = [];
         // a jump time is when the sheep is over the fence; it enters at the left edge 0.55 × its crossing time
         // earlier, so the first jump waits long enough for even the slowest sheep to walk in from the edge
@@ -573,9 +589,9 @@ export class GameEngine {
         break;
       }
       case 'quiz':
-        this.g = { game: 'quiz', sub: 'question', index: -1, qStart: 0, answers: new Map(), totals: new Map(),
-          lastPts: new Map(), dist: [0, 0, 0, 0] };
-        this.phase = { kind: 'playing', game };
+        this.g = { game: 'quiz', bank: trial ? structuredClone(DEMO_QUIZ) : structuredClone(this.quiz), sub: 'question', index: -1, qStart: 0,
+          answers: new Map(), totals: new Map(), lastPts: new Map(), dist: [0, 0, 0, 0] };
+        this.phase = { kind: 'playing', game, ...T };
         this.quizNext();
         return;
       case 'race': {
@@ -592,7 +608,7 @@ export class GameEngine {
         this.g = { game: 'wolf', sub: 'green', lightStart: now, lightEndsAt: now + 4500, round: 1,
           participants: new Set(online), alive: new Set(online), pos: new Map(), since: new Map(), moved: new Set(),
           reasons: new Map(), cycleCaught: [], redChecked: false, caughtRecent: [], mine: new Map(),
-          target: this.options.wolfFinalists };
+          target: this.options.wolfFinalists, maxRounds: trial ? 2 : 12 };
         break;
       case 'lottery':
         this.g = { game: 'lottery', sub: 'pen', winners: [] };
@@ -601,12 +617,12 @@ export class GameEngine {
         this.g = { game: 'icecream', startAt: now, endsAt: now + ICE_MS, swirls: new Map(), mine: new Map() };
         break;
       case 'herd':
-        this.g = { game: 'herd', questions: structuredClone(this.herd), sub: 'question', index: -1, qStart: 0, answers: new Map(),
+        this.g = { game: 'herd', questions: structuredClone(trial ? DEMO_HERD : this.herd), sub: 'question', index: -1, qStart: 0, answers: new Map(),
           totals: new Map(), totalMs: new Map(), lastPts: new Map(), dist: [], majority: [] };
         this.herdNext();
         break;
       case 'flash':
-        this.g = { game: 'flash', sub: 'wait', round: 1, goAt: now + flashWait(), goStart: 0, times: new Map(), roundTop: [], mine: new Map() };
+        this.g = { game: 'flash', sub: 'wait', round: 1, total: trial ? FLASH_TRIAL_ROUNDS : FLASH_ROUNDS, goAt: now + flashWait(), goStart: 0, times: new Map(), roundTop: [], mine: new Map() };
         break;
       case 'circle':
         this.g = { game: 'circle', startAt: now, endsAt: now + 30_000, attempts: 0, best: new Map(), last: new Map(), tries: new Map(), mine: new Map() };
@@ -620,7 +636,7 @@ export class GameEngine {
         break;
       }
     }
-    this.setPhase({ kind: 'playing', game });
+    this.setPhase({ kind: 'playing', game, ...T });
     this.dLive = true;
   }
 
@@ -696,8 +712,9 @@ export class GameEngine {
         break;
       }
     }
-    if (this.current) this.completed.add(this.current);
-    this.setPhase({ kind: 'roundResult', game: g.game, top10 });
+    // a practice run never completes the stage
+    if (this.current && !this.trial) this.completed.add(this.current);
+    this.setPhase({ kind: 'roundResult', game: g.game, top10, ...(this.trial ? { trial: true } : {}) });
   }
 
   private award(game: GameId, ordered: string[], participants: string[], mine: Map<string, { rank: number; pts: number }>) {
@@ -709,7 +726,7 @@ export class GameEngine {
 
   private addPoints(id: string, pts: number) {
     const r = this.players.get(id);
-    if (!r || !pts) return;
+    if (!r || !pts || this.trial) return; // practice runs score nothing
     r.totalScore += pts;
     this.roundPoints.set(id, (this.roundPoints.get(id) ?? 0) + pts);
     this.dSelf.add(id); this.dAdmin = true;
@@ -758,7 +775,7 @@ export class GameEngine {
   }
   private quizReveal() {
     const g = this.g as QuizG;
-    const q = this.quiz[g.index];
+    const q = g.bank[g.index];
     for (const [id, a] of g.answers) {
       if (a.c !== q.answer) { g.lastPts.set(id, 0); continue; }
       const pts = 50 + Math.round(50 * Math.max(0, 1 - a.ms / 10_000));
@@ -797,7 +814,7 @@ export class GameEngine {
         for (const id of g.cycleCaught) { g.alive.add(id); g.reasons.delete(id); this.dSelf.add(id); }
         g.caughtRecent = [];
       }
-      if (g.alive.size <= g.target || g.round >= 12) { this.endGame(); return; }
+      if (g.alive.size <= g.target || g.round >= g.maxRounds) { this.endGame(); return; }
       g.round++;
       g.sub = 'green'; g.lightStart = now; g.lightEndsAt = now + Math.max(2000, 5000 - g.round * 250 + Math.random() * 1200);
       g.moved.clear(); g.cycleCaught = [];
@@ -812,7 +829,7 @@ export class GameEngine {
     const surv = [...g.alive].sort((a, b) => (g.pos.get(b) ?? 0) - (g.pos.get(a) ?? 0));
     for (const id of surv.slice(g.target)) { g.alive.delete(id); g.reasons.set(id, 'cut'); }
     const final = surv.slice(0, g.target);
-    this.finalists = new Set(final);
+    if (!this.trial) this.finalists = new Set(final); // a practice run picks no finalists
     this.award('wolf', final, [...g.participants], g.mine);
   }
 
@@ -989,7 +1006,7 @@ export class GameEngine {
             for (const t of g.times.values()) if (t[g.round - 1] !== 0) tapped++;
             if (now >= (g.endsAt ?? 0) || (tapped > 0 && tapped >= online)) this.flashBetween(g, now);
           } else if (g.sub === 'between' && now >= (g.endsAt ?? 0)) {
-            if (g.round >= FLASH_ROUNDS) { this.endGame(); break; }
+            if (g.round >= g.total) { this.endGame(); break; }
             g.round++; g.sub = 'wait'; g.goAt = now + flashWait(); g.endsAt = undefined; g.roundTop = [];
             this.dSnap = this.dSelfAll = true; this.dLive = true;
           }
@@ -1099,10 +1116,10 @@ export class GameEngine {
           flock: host ? { startAt: g.startAt, jumps: g.jumps } : undefined,
           actual: g.sub === 'reveal' ? g.actual : undefined, top10: g.sub === 'reveal' ? g.top10 : undefined };
       case 'quiz': {
-        const q = this.quiz[g.index];
+        const q = g.bank[g.index];
         const top10 = [...g.totals.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10)
           .flatMap(([id, v], i) => { const t = this.players.get(id)?.tag; return t ? [{ rank: i + 1, player: t, value: v }] : []; });
-        return { game: 'quiz', sub: g.sub, index: g.index, total: this.quiz.length, endsAt: g.endsAt, timeLimit: 10_000,
+        return { game: 'quiz', sub: g.sub, index: g.index, total: g.bank.length, endsAt: g.endsAt, timeLimit: 10_000,
           question: q ? { text: q.text, options: q.options } : undefined, answered: g.answers.size,
           reveal: g.sub === 'reveal' && q ? { correct: q.answer, distribution: [...g.dist] as [number, number, number, number], top10 } : undefined };
       }
@@ -1127,7 +1144,7 @@ export class GameEngine {
         let reacted = 0, fouls = 0;
         for (const t of g.times.values()) { if (t[r] > 0) reacted++; else if (t[r] < 0) fouls++; }
         // goAt is never sent: the phones only learn about green when it happens
-        return { game: 'flash', sub: g.sub, round: g.round, total: FLASH_ROUNDS, endsAt: g.endsAt, reacted, fouls,
+        return { game: 'flash', sub: g.sub, round: g.round, total: g.total, endsAt: g.endsAt, reacted, fouls,
           roundTop: g.sub === 'between' ? g.roundTop : undefined, top10: this.flashTop(g) };
       }
       case 'circle':
@@ -1176,7 +1193,7 @@ export class GameEngine {
         case 'count': { const m = g.mine.get(id); game = { game: 'count', submitted: g.guesses.get(id)?.v, roundRank: m?.rank, points: m?.pts }; break; }
         case 'quiz': {
           const a = g.answers.get(id);
-          const q = this.quiz[g.index];
+          const q = g.bank[g.index];
           game = { game: 'quiz', index: g.index, choice: a?.c, correct: g.sub === 'reveal' && a ? a.c === q?.answer : undefined,
             points: g.sub === 'reveal' ? g.lastPts.get(id) ?? 0 : undefined, quizTotal: g.totals.get(id) ?? 0 };
           break;
@@ -1214,7 +1231,7 @@ export class GameEngine {
         }
         case 'flash': {
           const m = g.mine.get(id);
-          const t = g.times.get(id) ?? new Array<number>(FLASH_ROUNDS).fill(0);
+          const t = g.times.get(id) ?? new Array<number>(g.total).fill(0);
           const played = t.some(v => v !== 0);
           const idx = !m && played ? this.flashOrder(g).indexOf(id) : -1;
           game = { game: 'flash', round: g.round, times: [...t], avg: played ? Math.round(flashScore(t)) : undefined,

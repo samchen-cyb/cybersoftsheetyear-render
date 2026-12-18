@@ -8,7 +8,7 @@ import { Chains, QuizShape, Scissors, WaxSeal } from '../../components/svg/Props
 import { haptics } from '../../lib/haptics';
 import { PaperCard, StatusLight, Ticker, ToyButton } from '../../components/ui';
 import { RULES } from '../../lib/rules';
-import { GAME_NAMES, stageOf, type Choice, type GameId, type PlayerSelf, type Snapshot } from '../../services/IGameClient';
+import { GAME_NAMES, isTrial, stageOf, type Choice, type GameId, type PlayerSelf, type Snapshot } from '../../services/IGameClient';
 import { CirclePad, DuelPad, IcecreamPad } from './FunPads';
 import { FlashPad, HerdPad } from './PartyPads';
 import { SoftServe } from '../../components/svg/Fun';
@@ -31,6 +31,11 @@ export default function PlayPage() {
   return (
     <div className="theme-play no-scroll-page flex flex-col select-none text-on" style={{ background: 'var(--paper-grain), var(--canvas)', filter: dead ? 'grayscale(1)' : undefined }}>
       <TopBar />
+      {isTrial(snapshot?.phase) && !needsJoin && (
+        <div className="border-b-2 border-line px-4 py-1 text-center text-fs-base font-black" style={{ background: 'var(--c-caution)', color: 'var(--c-ink)' }} role="status">
+          試玩局・不計分
+        </div>
+      )}
       <main className="flex min-h-0 flex-1 flex-col gap-3 px-4 pt-3" style={{ paddingBottom: 'max(16px, env(safe-area-inset-bottom))' }}>
         {needsJoin ? <Join /> : !snapshot || !self ? <Waiting text={status === 'online' ? '正在找回你的羊…' : '連線中…'} /> : <Router snapshot={snapshot} self={self} />}
       </main>
@@ -182,18 +187,25 @@ function Countdown({ endsAt, game }: { endsAt: number; game: GameId }) {
 }
 
 function RoundResult({ game, self }: { game: GameId; self: PlayerSelf }) {
+  const { snapshot } = useGame();
+  const trial = isTrial(snapshot?.phase);
   const g = self.game;
   const pts = g && 'points' in g ? g.points : undefined;
   const rank = g && 'rank' in g ? g.rank : g && 'roundRank' in g ? g.roundRank : undefined;
   const top10 = !!rank && rank <= 10;
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-4 text-center">
-      <p className="text-fs-lg">{useStageName(game)} 結束</p>
+      <p className="text-fs-lg">{useStageName(game)} {trial ? '試玩結束' : '結束'}</p>
       {g?.game === 'duel' && g.won !== undefined && <p className="text-fs-xl font-black">{g.won ? '你的學院獲勝！' : '這次對方贏了'}</p>}
       {g?.game === 'icecream' && g.rings.length > 0 && <SoftServe rings={g.rings} tagColor={self.player.tagColor} className="h-[34dvh] w-full" />}
       {g?.game === 'icecream' && <p className="text-fs-lg">{g.fallen ? `倒下前疊到 ${g.rings.length / 2} 圈` : `疊了 ${g.rings.length / 2} 圈，沒倒！`}</p>}
       {g?.game === 'flash' && g.avg !== undefined && <p className="text-fs-lg">平均 <span className="num-tab font-black">{g.avg}</span> ms</p>}
-      {top10 ? (
+      {trial ? (
+        <div className="paper w-full p-6" style={{ background: 'var(--c-caution)' }}>
+          {rank ? <p className="text-fs-xl font-black">試玩第 {rank} 名</p> : null}
+          <p className="text-fs-lg">這一局不計分，等一下正式開始！</p>
+        </div>
+      ) : top10 ? (
         <div className="paper w-full p-6" style={{ background: 'var(--c-gold)', animation: 'gold-glow 1.6s infinite' }}>
           <p className="text-fs-lg">本局第</p>
           <p className="num-big text-fs-hero">{rank}</p>
@@ -304,7 +316,7 @@ function CountPad({ state, self }: { state: Extract<Snapshot['game'], { game: 'c
 const OPT_TONE = ['tri', 'dia', 'cir', 'sqr'] as const;
 
 function QuizPad({ state, self }: { state: Extract<Snapshot['game'], { game: 'quiz' }>; self: PlayerSelf }) {
-  const { client } = useGame();
+  const { client, snapshot } = useGame();
   const mine = self.game?.game === 'quiz' && self.game.index === state.index ? self.game : undefined;
   const [picked, setPicked] = useState<Choice | null>(null);
   const choice = mine?.choice ?? picked;
@@ -320,7 +332,7 @@ function QuizPad({ state, self }: { state: Extract<Snapshot['game'], { game: 'qu
       </InfoCard>
       {reveal && (
         <p className="text-center text-fs-xl font-black" style={{ color: mine?.correct ? 'var(--c-ink)' : 'var(--c-wolf)' }}>
-          {choice == null ? '這題沒有作答' : mine?.correct ? `答對了，+${mine.points} 分` : '答錯了'}
+          {choice == null ? '這題沒有作答' : mine?.correct ? (isTrial(snapshot?.phase) ? '答對了（試玩不計分）' : `答對了，+${mine.points} 分`) : '答錯了'}
         </p>
       )}
       <div className="grid flex-1 grid-cols-2 grid-rows-2 gap-3">

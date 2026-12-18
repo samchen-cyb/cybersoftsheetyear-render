@@ -6,7 +6,7 @@ import { QuizShape } from '../../components/svg/Props';
 import { Sheep } from '../../components/svg/Sheep';
 import { PaperCard, ToyButton } from '../../components/ui';
 import { haptics } from '../../lib/haptics';
-import type { FlashState, HerdState, PlayerSelf } from '../../services/IGameClient';
+import { isTrial, type FlashState, type HerdState, type PlayerSelf } from '../../services/IGameClient';
 import { Secs } from './FunPads';
 
 const OPT_TONE = ['tri', 'dia', 'cir', 'sqr'] as const;
@@ -15,7 +15,7 @@ const FLASH_MIN_MS = 100;
 
 // ───────────────────────────── herd ─────────────────────────────
 export function HerdPad({ state, self }: { state: HerdState; self: PlayerSelf }) {
-  const { client } = useGame();
+  const { client, snapshot } = useGame();
   const mine = self.game?.game === 'herd' && self.game.index === state.index ? self.game : undefined;
   const [picked, setPicked] = useState<number | null>(null);
   const choice = mine?.choice ?? picked;
@@ -36,7 +36,7 @@ export function HerdPad({ state, self }: { state: HerdState; self: PlayerSelf })
         <div className="paper flex items-center gap-3 p-3" style={{ background: mine?.inHerd ? 'var(--c-gold)' : undefined }}>
           <Sheep pose={mine?.inHerd ? 'jump' : 'still'} tagColor={self.player.tagColor} className="w-20 shrink-0" />
           <p className="text-fs-xl font-black leading-tight">
-            {choice == null ? '這題沒有作答' : mine?.inHerd ? `跟對羊群了！+${mine.points ?? 0} 分` : '你是少數派，這題 0 分'}
+            {choice == null ? '這題沒有作答' : mine?.inHerd ? (isTrial(snapshot?.phase) ? '跟對羊群了！（試玩不計分）' : `跟對羊群了！+${mine.points ?? 0} 分`) : '你是少數派，這題 0 分'}
           </p>
         </div>
       )}

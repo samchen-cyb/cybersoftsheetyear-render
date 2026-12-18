@@ -17,6 +17,9 @@ public static class DefaultQuiz
         Q("q10", "俗語「羊毛出在羊身上」比喻什麼？", 3, "羊毛品質很好", "東西要看產地", "要愛護動物", "得到的好處，代價其實還是自己付"),
     ];
 
+    /// <summary>練習用的示範題，不會先洩漏正式題目</summary>
+    public static List<QuizQuestion> Demo() => [Q("demo", "試玩題：綿羊會游泳嗎？", 0, "會", "不會", "只會狗爬式", "只在夢裡")];
+
     static QuizQuestion Q(string id, string text, int answer, params string[] options) =>
         new() { Id = id, Text = text, Answer = answer, Options = options };
 }

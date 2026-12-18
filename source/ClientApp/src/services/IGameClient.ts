@@ -48,9 +48,10 @@ export interface RankRow {
 export type Phase =
   | { kind: 'lobby' }
   | { kind: 'rules'; game: GameId }
-  | { kind: 'countdown'; game: GameId; endsAt: number }
-  | { kind: 'playing'; game: GameId }
-  | { kind: 'roundResult'; game: GameId; top10: RankRow[] }
+  /** trial: a practice run — nothing it does counts, and the stage stays unplayed */
+  | { kind: 'countdown'; game: GameId; endsAt: number; trial?: boolean }
+  | { kind: 'playing'; game: GameId; trial?: boolean }
+  | { kind: 'roundResult'; game: GameId; top10: RankRow[]; trial?: boolean }
   | { kind: 'leaderboard'; top10: RankRow[]; movers: Record<string, number> };
 
 // ───────── per-game public state ─────────
@@ -186,6 +187,7 @@ export type AdminCommand =
   | { type: 'stageReorder'; ids: string[] }
   | { type: 'showRules' }
   | { type: 'startCountdown' }
+  | { type: 'startTrial' }
   | { type: 'advance' }
   | { type: 'showRoundResult' }
   | { type: 'showLeaderboard' }
@@ -324,3 +326,7 @@ export function iceFallReason(rings: number[]): 'lean' | 'slender' | null {
   }
   return null;
 }
+
+/** Is a practice run (or its results) on screen? */
+export const isTrial = (p: Phase | null | undefined) =>
+  !!p && (p.kind === 'countdown' || p.kind === 'playing' || p.kind === 'roundResult') && !!p.trial;

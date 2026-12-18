@@ -122,7 +122,7 @@ public sealed partial class GameEngine
     }
 
     // ═══════════════════════ lifecycle hooks ═══════════════════════
-    bool StartFun(string game, long now, HashSet<string> online)
+    bool StartFun(string game, long now, HashSet<string> online, bool trial)
     {
         switch (game)
         {
@@ -145,7 +145,7 @@ public sealed partial class GameEngine
                 return true;
             }
         }
-        return StartParty(game, now);
+        return StartParty(game, now, trial);
     }
 
     void TickFun(long now, int online)

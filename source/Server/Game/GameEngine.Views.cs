@@ -148,10 +148,10 @@ public sealed partial class GameEngine
                 };
             case QuizG q:
             {
-                var question = q.Index >= 0 && q.Index < Quiz.Count ? Quiz[q.Index] : null;
+                var question = q.Index >= 0 && q.Index < q.Bank.Count ? q.Bank[q.Index] : null;
                 return new
                 {
-                    game = "quiz", sub = q.Sub, index = q.Index, total = Quiz.Count, endsAt = q.EndsAt, timeLimit = 10_000,
+                    game = "quiz", sub = q.Sub, index = q.Index, total = q.Bank.Count, endsAt = q.EndsAt, timeLimit = 10_000,
                     question = question == null ? null : new { text = question.Text, options = question.Options },
                     answered = q.Answers.Count,
                     reveal = q.Sub == "reveal" && question != null
@@ -233,7 +233,7 @@ public sealed partial class GameEngine
                 case QuizG q:
                 {
                     var hasA = q.Answers.TryGetValue(id, out var a);
-                    var question = q.Index >= 0 && q.Index < Quiz.Count ? Quiz[q.Index] : null;
+                    var question = q.Index >= 0 && q.Index < q.Bank.Count ? q.Bank[q.Index] : null;
                     game = new { game = "quiz", index = q.Index, choice = hasA ? a.C : (int?)null,
                         correct = q.Sub == "reveal" && hasA ? a.C == question?.Answer : (bool?)null,
                         points = q.Sub == "reveal" ? q.LastPts.GetValueOrDefault(id) : (int?)null,

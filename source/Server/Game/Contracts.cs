@@ -64,6 +64,8 @@ public sealed class Phase
     public long? EndsAt { get; set; }
     public List<RankRow>? Top10 { get; set; }
     public Dictionary<string, int>? Movers { get; set; }
+    /// <summary>a practice run: countdown, playing and its results carry it; nothing it does counts</summary>
+    public bool? Trial { get; set; }
 
     public static Phase Lobby() => new() { Kind = "lobby" };
     public static Phase Rules(string g) => new() { Kind = "rules", Game = g };

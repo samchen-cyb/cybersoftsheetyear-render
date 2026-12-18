@@ -7,7 +7,7 @@ import { EarTag, Fence, QuizShape, Scissors } from '../../components/svg/Props';
 import { Zap } from 'lucide-react';
 import { Doodle, SoftServe, Wand, WizardHat } from '../../components/svg/Fun';
 import { RULES } from '../../lib/rules';
-import { GAME_NAMES, stageOf, type GameId, type RankRow } from '../../services/IGameClient';
+import { GAME_NAMES, isTrial, stageOf, type GameId, type RankRow } from '../../services/IGameClient';
 import { sfx } from './sound';
 
 function Illustration({ game }: { game: GameId }) {
@@ -125,6 +125,7 @@ const VALUE_UNIT: Record<GameId, (r: RankRow) => string> = {
 /** Podium for 1–3, two columns for 4–10. All top-10 badges are gold. */
 export function RoundResultView({ game, rows }: { game: GameId; rows: RankRow[] }) {
   useEffect(() => { sfx.fanfare(); }, []);
+  const trial = isTrial(useGame().snapshot?.phase);
   if (rows.some(r => r.art?.length)) return <ArtResultView game={game} rows={rows} />;
   const st = useStageTitle(game);
   const { snapshot } = useGame();
@@ -133,7 +134,7 @@ export function RoundResultView({ game, rows }: { game: GameId; rows: RankRow[] 
   const heights = ['11cqh', '15cqh', '8cqh'];
   return (
     <div className="flex h-full flex-col px-[4%]">
-      <h1 className="font-display text-center" style={{ fontSize: 'var(--fs-host-h1)' }}>{st.name}　{duel ? '施咒最多前 10 名' : '前 10 名'}</h1>
+      <h1 className="font-display text-center" style={{ fontSize: 'var(--fs-host-h1)' }}>{st.name}　{trial ? '試玩結果（不計分）' : duel ? '施咒最多前 10 名' : '前 10 名'}</h1>
       {duel && (
         <p className="text-center font-black text-gold" style={{ fontSize: 'var(--fs-host-h2)' }}>
           {duel.pos === 0 ? '平手！兩院各得 40 分' : `${duel.teams[duel.pos > 0 ? 0 : 1].name} 獲勝！`}
@@ -184,11 +185,12 @@ function Art({ game, row, minScoops, className }: { game: GameId; row: RankRow; 
  */
 function ArtResultView({ game, rows }: { game: GameId; rows: RankRow[] }) {
   const st = useStageTitle(game);
+  const trial = isTrial(useGame().snapshot?.phase);
   const tallest = game === 'icecream' ? Math.max(6, ...rows.map(r => (r.art?.length ?? 0) / 2)) : 0;
   const podium = [rows[1], rows[0], rows[2]];
   return (
     <div className="flex h-full flex-col px-[3%]">
-      <h1 className="font-display text-center leading-tight" style={{ fontSize: 'var(--fs-host-h1)' }}>{st.name}　前 10 名作品</h1>
+      <h1 className="font-display text-center leading-tight" style={{ fontSize: 'var(--fs-host-h1)' }}>{st.name}　{trial ? '試玩作品（不計分）' : '前 10 名作品'}</h1>
       <div className="mt-[1.5cqh] flex min-h-0 flex-[1.35] items-end justify-center gap-[2.5%]">
         {podium.map((r, i) => r ? (
           <div key={r.player.id} className="paper flex h-full w-[26%] min-h-0 flex-col items-center px-[1.5cqh] pb-[1cqh] pt-[1.5cqh] text-on"

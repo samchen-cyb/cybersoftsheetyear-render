@@ -7,7 +7,7 @@ public sealed partial class GameEngine
 {
     const int HerdPts = 20;            // per question, for picking the majority
     const long HerdMs = 10_000;
-    const int FlashRounds = 5;
+    const int FlashRounds = 5, FlashTrialRounds = 2;
     const long FlashGoMs = 2500, FlashBetweenMs = 3000;
     const int FlashMinMs = 100, FlashMaxMs = 2500, FlashMissMs = 1000, FlashBestOf = 3;
 
@@ -25,7 +25,7 @@ public sealed partial class GameEngine
 
     sealed class FlashG
     {
-        public string Sub = "wait"; public int Round = 1; public long GoAt, GoStart; public long? EndsAt;
+        public string Sub = "wait"; public int Round = 1, Total = FlashRounds; public long GoAt, GoStart; public long? EndsAt;
         /// <summary>per player, per round: 0 = no tap, -1 = false start, otherwise reaction ms</summary>
         public Dictionary<string, int[]> Times = new();
         public List<RankRow> RoundTop = new();
@@ -53,7 +53,7 @@ public sealed partial class GameEngine
         var id = PlayerOf(connId);
         if (id == null) return CommandResult.Fail("請先進場");
         if (_g is not FlashG g || Phase.Kind != "playing" || round != g.Round || g.Sub == "between") return CommandResult.Fail("這一輪已經結束了");
-        if (!g.Times.TryGetValue(id, out var t)) g.Times[id] = t = new int[FlashRounds];
+        if (!g.Times.TryGetValue(id, out var t)) g.Times[id] = t = new int[g.Total];
         if (t[round - 1] != 0) return CommandResult.Fail("這一輪已經按過了");
         // a tap while the server still shows red, or one faster than humanly possible, is a false start
         t[round - 1] = g.Sub == "wait" || ms < FlashMinMs ? -1 : Math.Min(ms, FlashMaxMs);
@@ -62,16 +62,16 @@ public sealed partial class GameEngine
     }
 
     // ═══════════════════════ lifecycle ═══════════════════════
-    bool StartParty(string game, long now)
+    bool StartParty(string game, long now, bool trial)
     {
         switch (game)
         {
             case "herd":
-                _g = new HerdG { Questions = Herd.ToList() };
+                _g = new HerdG { Questions = trial ? DefaultHerd.Demo() : Herd.ToList() };
                 HerdNext();
                 return true;
             case "flash":
-                _g = new FlashG { GoAt = now + FlashWait() };
+                _g = new FlashG { GoAt = now + FlashWait(), Total = trial ? FlashTrialRounds : FlashRounds };
                 return true;
         }
         return false;
@@ -97,7 +97,7 @@ public sealed partial class GameEngine
                 }
                 else if (f.Sub == "between" && now >= f.EndsAt)
                 {
-                    if (f.Round >= FlashRounds) { EndGame(); return; }
+                    if (f.Round >= f.Total) { EndGame(); return; }
                     f.Round++; f.Sub = "wait"; f.GoAt = now + FlashWait(); f.EndsAt = null; f.RoundTop = new();
                     _dSnap = _dSelfAll = _dLive = true;
                 }
@@ -240,7 +240,7 @@ public sealed partial class GameEngine
                 var r = f.Round - 1;
                 return new
                 {
-                    game = "flash", sub = f.Sub, round = f.Round, total = FlashRounds, endsAt = f.EndsAt, // GoAt is never sent
+                    game = "flash", sub = f.Sub, round = f.Round, total = f.Total, endsAt = f.EndsAt, // GoAt is never sent
                     reacted = f.Times.Values.Count(t => t[r] > 0), fouls = f.Times.Values.Count(t => t[r] < 0),
                     roundTop = f.Sub == "between" ? f.RoundTop : null, top10 = FlashTop(f),
                 };
@@ -274,7 +274,7 @@ public sealed partial class GameEngine
             case FlashG f:
             {
                 var has = f.Mine.TryGetValue(id, out var m);
-                var t = f.Times.TryGetValue(id, out var tt) ? tt : new int[FlashRounds];
+                var t = f.Times.TryGetValue(id, out var tt) ? tt : new int[f.Total];
                 var played = t.Any(v => v != 0);
                 var idx = has ? -1 : played ? FlashOrder(f).IndexOf(id) : -1;
                 return new

@@ -5,7 +5,7 @@ import { ArmButton, Modal, PaperCard, StatusLight, ToyButton } from '../../compo
 import { EarTag, QuizShape } from '../../components/svg/Props';
 import { adminPin } from '../../lib/storage';
 import {
-  CONFIRM_TOKEN, GAME_NAMES, GAME_ORDER, stageName, stageOf,
+  CONFIRM_TOKEN, GAME_NAMES, GAME_ORDER, isTrial, stageName, stageOf,
   type AdminCommand, type Choice, type GameId, type HerdQuestion, type QuizQuestion, type Snapshot, type Stage,
 } from '../../services/IGameClient';
 
@@ -93,7 +93,7 @@ function nextAction(s: Snapshot): { label: string; disabled?: boolean } {
     case 'lobby': return next ? { label: `開始：${next}` } : { label: '全部關卡都玩過了', disabled: true };
     case 'rules': return p.game === 'lottery' ? { label: '進入羊圈' } : { label: '開始 3-2-1 倒數' };
     case 'countdown': return { label: '倒數中…', disabled: true };
-    case 'roundResult': return { label: '顯示累積總分榜' };
+    case 'roundResult': return p.trial ? { label: '試玩結束，回到規則卡' } : { label: '顯示累積總分榜' };
     case 'leaderboard': return next ? { label: `下一關：${next}` } : { label: '回到大廳' };
     case 'playing':
       if (!g) return { label: '…', disabled: true };
@@ -136,7 +136,7 @@ function Console() {
             <span className="num-tab text-xl text-gold">{snapshot.counts.online}</span>
             <span className="num-tab text-on-soft">/ {snapshot.counts.registered} 報到</span>
           </span>
-          <span className="text-lg font-black">{st ? `第 ${st.no} 關 ${st.name}` : '尚未選關'}<span className="mx-2 text-on-soft">／</span><span className="text-gold">{PHASE_LABEL[p.kind]}</span></span>
+          <span className="text-lg font-black">{st ? `第 ${st.no} 關 ${st.name}` : '尚未選關'}<span className="mx-2 text-on-soft">／</span><span className="text-gold">{PHASE_LABEL[p.kind]}{isTrial(p) ? '（試玩）' : ''}</span></span>
           <span className="num-tab text-on-soft">房間 {snapshot.roomCode}</span>
           <ToyButton className="ml-auto flex items-center gap-2 px-4" onClick={() => { adminPin.clear(); location.reload(); }}>
             <Lock className="size-5" strokeWidth={2.5} />鎖定後台
@@ -204,6 +204,12 @@ function LiveDesk({ snapshot, run }: { snapshot: Snapshot; run: Run }) {
             <ToyButton tone="gold" disabled={act.disabled} className="px-4 text-3xl font-black" style={{ minHeight: 96 }} onClick={() => void run({ type: 'advance' }, act.label)}>
               {act.label}
             </ToyButton>
+            {p.kind === 'rules' && p.game !== 'lottery' && (
+              <ToyButton tone="grass" className="px-4 text-xl font-black" style={{ minHeight: 64 }} onClick={() => void run({ type: 'startTrial' }, '試玩開始倒數')}>
+                先試玩一次（不計分）
+              </ToyButton>
+            )}
+            {isTrial(p) && <p className="rounded-[10px] border-2 px-3 py-2 font-black" style={{ borderColor: 'var(--c-caution)', background: 'rgba(255,217,102,.25)' }}>試玩局進行中：不加分、不產生決賽者，這一關也不會標記為完成。</p>}
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <ToyButton className="px-3" disabled={!cur || p.kind === 'playing' || p.kind === 'countdown'} onClick={() => void run({ type: 'showRules' }, '已顯示規則')}>顯示規則</ToyButton>
               <ToyButton className="px-3" disabled={p.kind !== 'rules'} onClick={() => void run({ type: 'startCountdown' }, '開始倒數')}>開始倒數</ToyButton>

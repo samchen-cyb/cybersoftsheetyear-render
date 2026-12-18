@@ -14,6 +14,8 @@ public sealed partial class GameEngine
     }
     sealed class QuizG
     {
+        /// <summary>the questions this run asks: the bank, or one demo question in a practice run</summary>
+        public List<QuizQuestion> Bank = new();
         public string Sub = "question"; public int Index = -1; public long QStart; public long? EndsAt;
         public Dictionary<string, (int C, long Ms)> Answers = new(); public Dictionary<string, int> Totals = new();
         public Dictionary<string, int> LastPts = new(); public int[] Dist = new int[4];
@@ -35,7 +37,7 @@ public sealed partial class GameEngine
         public HashSet<string> Participants = new(), Alive = new(), Moved = new();
         public Dictionary<string, double> Pos = new(); public Dictionary<string, long> Since = new();
         public Dictionary<string, string> Reasons = new(); public List<string> CycleCaught = new(), CaughtRecent = new();
-        public bool RedChecked; public Dictionary<string, (int Rank, int Pts)> Mine = new();
+        public bool RedChecked; public int MaxRounds = 12; public Dictionary<string, (int Rank, int Pts)> Mine = new();
     }
     sealed class LotteryG { public string Sub = "pen"; public long? RevealAt; public List<string> Winners = new(); }
 
@@ -108,6 +110,10 @@ public sealed partial class GameEngine
                 if (cur == null) return CommandResult.Fail("請先選擇關卡");
                 if (busy) return CommandResult.Fail("關卡進行中");
                 return SetPhase(Phase.Rules(cur));
+            case "startTrial":
+                if (Phase.Kind != "rules") return CommandResult.Fail("請先顯示規則");
+                if (Phase.Game == "lottery") return CommandResult.Fail("抽獎沒有試玩");
+                return SetPhase(new Phase { Kind = "countdown", Game = Phase.Game, EndsAt = Now + CountdownMs, Trial = true });
             case "startCountdown":
                 if (Phase.Kind != "rules") return CommandResult.Fail("請先顯示規則");
                 if (Phase.Game == "lottery") { StartGame("lottery"); return CommandResult.Success; }
@@ -219,7 +225,7 @@ public sealed partial class GameEngine
                         if (c.Sub == "flock") CountToAnswer(); else if (c.Sub == "answer") CountReveal(); else EndGame();
                         return CommandResult.Success;
                     case QuizG q:
-                        if (q.Sub == "question") QuizReveal(); else if (q.Index + 1 < Quiz.Count) QuizNext(); else EndGame();
+                        if (q.Sub == "question") QuizReveal(); else if (q.Index + 1 < q.Bank.Count) QuizNext(); else EndGame();
                         return CommandResult.Success;
                     case HerdG h:
                         if (h.Sub == "question") HerdReveal(); else if (h.Index + 1 < h.Questions.Count) HerdNext(); else EndGame();
@@ -229,7 +235,10 @@ public sealed partial class GameEngine
                     case null: return CommandResult.Fail("狀態錯誤");
                     default: EndGame(); return CommandResult.Success;
                 }
-            case "roundResult": ShowLeaderboard(); return CommandResult.Success;
+            case "roundResult":
+                // after a practice run, back to the same rules card for the real thing
+                if (Trial) { _g = null; return SetPhase(Phase.Rules(Phase.Game!)); }
+                ShowLeaderboard(); return CommandResult.Success;
             case "leaderboard":
                 if (next == null) { _current = null; return SetPhase(Phase.Lobby()); }
                 return EnterStage(next);
@@ -267,8 +276,12 @@ public sealed partial class GameEngine
         return CommandResult.Success;
     }
 
+    /// <summary>true while a practice run (or its results) is on screen</summary>
+    bool Trial => Phase.Trial == true;
+
     void StartGame(string game)
     {
+        var trial = Trial;
         var now = Now;
         _roundPoints.Clear();
         var online = OnlineIds();
@@ -277,7 +290,7 @@ public sealed partial class GameEngine
         {
             case "count":
             {
-                var actual = 38 + rnd.Next(25);
+                var actual = trial ? 12 + rnd.Next(8) : 38 + rnd.Next(25); // practice: a short flock
                 var jumps = new List<(long T, int Speed, int Lane)>();
                 // a jump time is when the sheep is over the fence; it enters at the left edge 0.55 × its crossing time
                 // earlier, so the first jump waits long enough for even the slowest sheep to walk in from the edge
@@ -299,8 +312,8 @@ public sealed partial class GameEngine
                 break;
             }
             case "quiz":
-                _g = new QuizG();
-                Phase = new Phase { Kind = "playing", Game = game };
+                _g = new QuizG { Bank = trial ? DefaultQuiz.Demo() : Quiz.ToList() };
+                Phase = new Phase { Kind = "playing", Game = game, Trial = trial ? true : null };
                 QuizNext();
                 _dAdmin = SaveDirty = true;
                 return;
@@ -314,17 +327,17 @@ public sealed partial class GameEngine
                 _g = new ShearG { StartAt = now, EndsAt = now + 20_000, Rate = 15, WoolPerSheep = Math.Max(60, online.Count * 16) };
                 break;
             case "wolf":
-                _g = new WolfG { Sub = "green", LightStart = now, LightEndsAt = now + 4500, Round = 1, Target = _options.WolfFinalists,
+                _g = new WolfG { Sub = "green", LightStart = now, LightEndsAt = now + 4500, Round = 1, Target = _options.WolfFinalists, MaxRounds = trial ? 2 : 12,
                     Participants = new HashSet<string>(online), Alive = new HashSet<string>(online) };
                 break;
             case "lottery":
                 _g = new LotteryG();
                 break;
             default:
-                if (!StartFun(game, now, online)) return;
+                if (!StartFun(game, now, online, trial)) return;
                 break;
         }
-        SetPhase(new Phase { Kind = "playing", Game = game });
+        SetPhase(new Phase { Kind = "playing", Game = game, Trial = trial ? true : null });
         _dLive = true;
     }
 
@@ -383,8 +396,9 @@ public sealed partial class GameEngine
                 top10 = EndFun() ?? top10;
                 break;
         }
-        if (_current != null) _completed.Add(_current);
-        SetPhase(new Phase { Kind = "roundResult", Game = GameOf(g), Top10 = top10 });
+        // a practice run never completes the stage
+        if (_current != null && !Trial) _completed.Add(_current);
+        SetPhase(new Phase { Kind = "roundResult", Game = GameOf(g), Top10 = top10, Trial = Trial ? true : null });
     }
 
     void Award(List<string> ordered, IEnumerable<string> participants, Dictionary<string, (int Rank, int Pts)> mine)
@@ -396,7 +410,7 @@ public sealed partial class GameEngine
 
     void AddPoints(string id, int pts)
     {
-        if (pts == 0 || !Players.TryGetValue(id, out var r)) return;
+        if (pts == 0 || Trial || !Players.TryGetValue(id, out var r)) return; // practice runs score nothing
         r.TotalScore += pts;
         _roundPoints[id] = _roundPoints.GetValueOrDefault(id) + pts;
         _dSelf.Add(id); _dAdmin = SaveDirty = true;
@@ -451,7 +465,7 @@ public sealed partial class GameEngine
     void QuizReveal()
     {
         var q = (QuizG)_g!;
-        var question = Quiz[q.Index];
+        var question = q.Bank[q.Index];
         foreach (var (id, a) in q.Answers)
         {
             if (a.C != question.Answer) { q.LastPts[id] = 0; continue; }
@@ -501,7 +515,7 @@ public sealed partial class GameEngine
                 foreach (var id in w.CycleCaught) { w.Alive.Add(id); w.Reasons.Remove(id); _dSelf.Add(id); }
                 w.CaughtRecent.Clear();
             }
-            if (w.Alive.Count <= w.Target || w.Round >= 12) { EndGame(); return; }
+            if (w.Alive.Count <= w.Target || w.Round >= w.MaxRounds) { EndGame(); return; }
             w.Round++;
             w.Sub = "green"; w.LightStart = now;
             w.LightEndsAt = now + (long)Math.Max(2000, 5000 - w.Round * 250 + Random.Shared.NextDouble() * 1200);
@@ -519,7 +533,7 @@ public sealed partial class GameEngine
         var surv = w.Alive.OrderByDescending(id => w.Pos.GetValueOrDefault(id)).ToList();
         foreach (var id in surv.Skip(w.Target)) { w.Alive.Remove(id); w.Reasons[id] = "cut"; }
         var final = surv.Take(w.Target).ToList();
-        Finalists = final.ToHashSet();
+        if (!Trial) Finalists = final.ToHashSet(); // a practice run picks no finalists
         Award(final, w.Participants, w.Mine);
         SaveDirty = true;
     }
