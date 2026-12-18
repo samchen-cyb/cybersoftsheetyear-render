@@ -2,3 +2,13 @@
 **/.env
 **/.env.*
 **/*.log
+
+# source/: build output and local data stay out of git
+source/ClientApp/node_modules/
+source/Server/bin/
+source/Server/obj/
+source/Server/wwwroot/
+source/publish/
+# the Vite mode files only hold mock / dev switches, no secrets
+!source/ClientApp/.env
+!source/ClientApp/.env.mock

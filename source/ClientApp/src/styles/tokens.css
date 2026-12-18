@@ -1,0 +1,113 @@
+/* 紙藝街機牧場 Tactile Paper-Cut Arcade — design tokens (single source of truth) */
+:root {
+  /* ── 指定主色 ── */
+  --c-stage: #11261A;   /* 深森林綠：大螢幕舞台底 */
+  --c-paper: #FAF6EE;   /* 羊毛奶油白：卡片、手機畫布、羊毛 */
+  --c-ink: #18181B;     /* 粗墨線、硬陰影、羊臉 */
+  --c-gold: #FFB703;    /* 只給前 10 名、中獎、決賽者 */
+  --c-wolf: #E63946;    /* 只給狼、紅燈、最後 3 秒倒數 */
+
+  /* ── 輔助色（限定用途）── */
+  --c-paper-2: #EFE4CF;   /* 紙張第二層、按下後的底色 */
+  --c-ink-soft: #45454D;  /* 次要文字（奶油白上 9.6:1） */
+  --c-grass-1: #1B3A26;   /* 剪紙草地：遠 */
+  --c-grass-2: #285634;   /*          中 */
+  --c-grass-3: #3D7A47;   /*          近 */
+  --c-kraft: #C98F57;     /* 木柵欄、牛皮紙卡 */
+  --c-kraft-dk: #8A5A2E;
+  --c-caution: #FFD966;   /* 狼來了：黃燈警告 */
+  --c-night: #3B0A10;     /* 紅燈時全場暗紅 */
+  --c-wolf-fur: #5C677D;  /* 狼毛 */
+  --c-wolf-belly: #C9CED6;
+  --c-cage: #9CA3AF;      /* 淘汰鐵籠 */
+  --c-skin: #F2C6B4;      /* 剪完毛的羊皮 */
+  --c-steel: #D4D4D8;     /* 剪刀刀刃 */
+
+  /* 快答四色：形狀＋顏色雙重編碼，避開狼紅與金獎黃 */
+  --c-q-tri: #FF7A45;  /* ▲ 柿橘 */
+  --c-q-dia: #3A86FF;  /* ◆ 天藍 */
+  --c-q-cir: #8E5CF7;  /* ● 葡萄紫 */
+  --c-q-sqr: #2EC4B6;  /* ■ 薄荷 */
+
+  /* 耳標 8 色：玩家識別只塗在耳標上，羊毛一律奶油白 */
+  --tag-1: #FF7A45; --tag-2: #3A86FF; --tag-3: #8E5CF7; --tag-4: #2EC4B6;
+  --tag-5: #F15BB5; --tag-6: #9BC53D; --tag-7: #00BBF9; --tag-8: #FF9F1C;
+
+  /* ── 墨線與實體觸感 ── */
+  --ink-w: 3px;
+  --ink: var(--ink-w) solid var(--c-ink);
+  --lift: 6px;
+  --shadow-hard: 0 var(--lift) 0 var(--c-ink);
+  --shadow-pressed: 0 2px 0 var(--c-ink);
+  --press-y: 4px;
+  --shadow-layer: 6px 6px 0 -1px var(--c-paper-2), 6px 6px 0 2px var(--c-ink);
+  --r-card: 14px;
+  --r-btn: 20px;
+  --r-tag: 6px;
+
+  /* ── 字體 ── */
+  --f-ui: "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif;
+  --f-num: "Chakra Petch", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  --f-mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+
+  /* 手機字級 */
+  --fs-sm: 15px; --fs-base: 18px; --fs-lg: 22px; --fs-xl: 28px; --fs-2xl: 40px; --fs-hero: 72px;
+
+  /* 大螢幕字級：舞台為 container-type:size，cqh 隨投影尺寸縮放 */
+  --fs-host-meta: 2.6cqh;
+  --fs-host-body: 3.4cqh;
+  --fs-host-h2: 5cqh;
+  --fs-host-h1: 7.5cqh;
+  --fs-host-hero: 14cqh;
+  --fs-host-count: 34cqh;
+
+  /* ── 版面 ── */
+  --host-rail: 7%;
+  --host-safe-b: 8%;
+
+  /* ── 動態 ── */
+  --ease-pop: cubic-bezier(.34, 1.56, .64, 1);
+  --ease-paper: cubic-bezier(.2, .8, .2, 1);
+  --t-press: 70ms;
+  --t-ui: 180ms;
+  --t-scene: 450ms;
+
+  /* ── 紙紋（靜態雜訊，只算一次） ── */
+  --paper-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .1 0 0 0 0 .08 0 0 0 0 .05 0 0 0 .07 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --t-press: 0ms; --t-ui: 0ms; --t-scene: 0ms; }
+}
+
+/* ═══════════════════ semantic UI roles (themes override these) ═══════════════════ */
+:root {
+  --surface: var(--c-paper);        /* card / panel fill */
+  --surface-2: var(--c-paper-2);
+  --on: var(--c-ink);               /* text on surface */
+  --on-soft: var(--c-ink-soft);
+  --on-canvas: var(--c-ink);        /* text sitting straight on the page background */
+  --line: var(--c-ink);             /* card & button outlines */
+  --canvas: var(--c-paper);         /* page background */
+  --foil: var(--c-gold);            /* accent borders and fills */
+  --seal: var(--c-wolf);            /* danger zone, seals */
+  --parchment: #F3E7CE;
+  --ivory: var(--c-paper);          /* light text on coloured buttons */
+  --grain: var(--paper-grain);
+  --btn-glow: 0 0 0 0 transparent;
+  --qr-bg: #FFFFFF;
+  --f-display: "Noto Serif TC", var(--f-ui);
+}
+
+/* Paper-cut arcade palette in all three views */
+.theme-host {                       /* forest-green stage, cream paper cards */
+  --canvas: var(--c-stage);
+  --on-canvas: var(--c-paper);
+}
+.theme-play {                       /* cream paper phone canvas */
+  --canvas: var(--c-paper);
+}
+.theme-admin {                      /* kraft-cream desk, cream panels */
+  --canvas: var(--c-paper-2);
+  --foil: #8A5A00;                  /* dark gold: readable as text and outlines on cream */
+}

@@ -1,0 +1,179 @@
+@import "tailwindcss";
+@import "./styles/tokens.css";
+
+/* Tailwind utilities read the same tokens (bg-stage, text-gold, font-num …) */
+@theme inline {
+  --color-stage: var(--c-stage);
+  --color-paper: var(--c-paper);
+  --color-paper-2: var(--c-paper-2);
+  --color-ink: var(--c-ink);
+  --color-ink-soft: var(--c-ink-soft);
+  --color-gold: var(--c-gold);
+  --color-wolf: var(--c-wolf);
+  --color-kraft: var(--c-kraft);
+  --color-kraft-dk: var(--c-kraft-dk);
+  --color-grass-1: var(--c-grass-1);
+  --color-grass-2: var(--c-grass-2);
+  --color-grass-3: var(--c-grass-3);
+  --color-caution: var(--c-caution);
+  --color-night: var(--c-night);
+  --color-cage: var(--c-cage);
+  --color-q-tri: var(--c-q-tri);
+  --color-q-dia: var(--c-q-dia);
+  --color-q-cir: var(--c-q-cir);
+  --color-q-sqr: var(--c-q-sqr);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-on: var(--on);
+  --color-on-soft: var(--on-soft);
+  --color-on-canvas: var(--on-canvas);
+  --color-line: var(--line);
+  --color-foil: var(--foil);
+  --color-seal: var(--seal);
+  --color-canvas: var(--canvas);
+  --color-ivory: var(--ivory);
+  --font-ui: var(--f-ui);
+  --font-display: var(--f-display);
+  --font-num: var(--f-num);
+  --font-mono: var(--f-mono);
+  --text-fs-sm: var(--fs-sm);
+  --text-fs-base: var(--fs-base);
+  --text-fs-lg: var(--fs-lg);
+  --text-fs-xl: var(--fs-xl);
+  --text-fs-2xl: var(--fs-2xl);
+  --text-fs-hero: var(--fs-hero);
+  --radius-card: var(--r-card);
+  --radius-btn: var(--r-btn);
+}
+
+@layer base {
+  html, body, #root { height: 100%; }
+  body {
+    margin: 0;
+    font-family: var(--f-ui);
+    font-weight: 700;
+    color: var(--c-ink);
+    background: var(--c-stage);
+    -webkit-font-smoothing: antialiased;
+  }
+  button { font: inherit; cursor: pointer; }
+  :focus-visible { outline: 3px solid var(--c-gold); outline-offset: 3px; }
+}
+
+@layer components {
+  /* 數字：鎖定等寬避免排名跳動 */
+  .num-tab { font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+  .num-big { font-family: var(--f-num); font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
+
+  /* 紙卡：粗墨線＋硬陰影＋紙紋 */
+  .paper {
+    background: var(--grain), var(--surface);
+    color: var(--on);
+    border: var(--ink-w) solid var(--line);
+    border-radius: var(--r-card);
+    box-shadow: var(--shadow-hard);
+  }
+  .paper-kraft {
+    background: var(--grain), var(--c-kraft);
+    border: var(--ink-w) solid var(--line);
+    border-radius: var(--r-card);
+    box-shadow: var(--shadow-layer);
+  }
+  /* dark text on any gold fill, whatever the surrounding text colour */
+  :is(.theme-host, .theme-play, .theme-admin) .bg-gold { color: #18181B; }
+  .font-display { font-family: var(--f-display); font-weight: 900; letter-spacing: .02em; }
+
+  /* 實體玩具按鍵：按下下沉 4px、陰影 6 → 2 */
+  .btn-toy {
+    border: var(--ink-w) solid var(--line);
+    border-radius: var(--r-btn);
+    box-shadow: var(--shadow-hard);
+    background: var(--surface);
+    color: var(--on);
+    transition: transform var(--t-press) ease-out, box-shadow var(--t-press) ease-out, background-color var(--t-ui);
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .btn-toy:active:not(:disabled), .btn-toy[data-pressed="true"] {
+    transform: translateY(var(--press-y));
+    box-shadow: var(--shadow-pressed), var(--btn-glow);
+  }
+  .btn-toy:disabled { opacity: .45; cursor: not-allowed; box-shadow: var(--shadow-pressed); transform: translateY(var(--press-y)); }
+
+  .ink-line { stroke: var(--c-ink); stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; }
+  /* LED walls: small drawings keep outlines ≥ 2px on screen (no hairlines → no moiré) */
+  .min-stroke [stroke-width] { vector-effect: non-scaling-stroke; stroke-width: 2.5px; }
+}
+
+@layer utilities {
+  .no-scroll-page {
+    height: 100dvh;
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: manipulation;
+  }
+}
+
+@keyframes drop-in {
+  0% { transform: translateY(-140%) rotate(-10deg); opacity: 0; }
+  60% { transform: translateY(6%) rotate(3deg) scaleY(.9); opacity: 1; }
+  80% { transform: translateY(0) rotate(-1deg) scaleY(1.04); }
+  100% { transform: translateY(0) rotate(0) scaleY(1); }
+}
+@keyframes breathe { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(1.03); } }
+@keyframes card-in { from { transform: translateY(30px) rotate(-1.5deg); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes flip-digit { 0% { transform: scale(1.35) rotate(-6deg); opacity: 0; } 35% { transform: scale(1) rotate(0); opacity: 1; } 100% { transform: scale(.94); opacity: 1; } }
+@keyframes blink-eye { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(.1); } }
+@keyframes caution-pulse { 0%, 100% { box-shadow: inset 0 0 0 1.2cqh var(--c-caution); } 50% { box-shadow: inset 0 0 0 .4cqh var(--c-caution); } }
+@keyframes beam-sweep { from { transform: rotate(-38deg); } to { transform: rotate(38deg); } }
+@keyframes cage-drop { from { transform: translateY(-110%); } 70% { transform: translateY(4%); } to { transform: translateY(0); } }
+@keyframes tuft-fall { to { transform: translate(var(--dx, 0), 60cqh) rotate(var(--rot, 140deg)); opacity: 0; } }
+@keyframes shake-x { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
+@keyframes ribbon-wave { 0%, 100% { transform: skewY(0); } 50% { transform: skewY(-4deg); } }
+@keyframes spin-slow { to { transform: rotate(360deg); } }
+@keyframes vignette-breathe { 0%, 100% { opacity: .55; } 50% { opacity: .95; } }
+@keyframes caution-breathe { 0%, 100% { box-shadow: inset 0 0 0 .6cqh rgba(255, 217, 102, .35); } 50% { box-shadow: inset 0 0 0 1.4cqh rgba(255, 217, 102, .6); } }
+@keyframes gold-glow { 0%, 100% { box-shadow: var(--shadow-hard), 0 0 0 0 rgba(255, 183, 3, .0); } 50% { box-shadow: var(--shadow-hard), 0 0 0 10px rgba(255, 183, 3, .35); } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
+}
+
+/* ───────── character poses ───────── */
+.sheep .sheep-legs-a rect, .sheep .sheep-legs-b rect { transform-box: fill-box; transform-origin: 50% 0; }
+.sheep--walk .sheep-legs-a rect { animation: leg-swing .34s steps(2) infinite; }
+.sheep--walk .sheep-legs-b rect { animation: leg-swing .34s steps(2) infinite reverse; }
+.sheep--run .sheep-legs-a rect { animation: leg-swing .18s steps(2) infinite; }
+.sheep--run .sheep-legs-b rect { animation: leg-swing .18s steps(2) infinite reverse; }
+.sheep--jump .sheep-legs-a rect { transform: rotate(-32deg); }
+.sheep--jump .sheep-legs-b rect { transform: rotate(32deg); }
+.sheep--idle .sheep-body { animation: breathe 2.4s ease-in-out infinite; animation-delay: var(--delay, 0s); }
+.sheep--startled { animation: shake-x .16s linear infinite; }
+.sheep--caged > :not(.sheep-cage) { filter: grayscale(1) brightness(.85); }
+@keyframes leg-swing { 0% { transform: rotate(16deg); } 100% { transform: rotate(-16deg); } }
+
+.tuft { transform-box: view-box; }
+.tuft--gone { animation: tuft-fall .9s var(--ease-paper) forwards; }
+.giant-fleece { animation: card-in .5s var(--ease-pop); }
+
+.wolf-eyes-blink { animation: blink-eye 3.2s infinite; }
+.wolf-zzz { animation: zzz-float 2.4s ease-in-out infinite; }
+@keyframes zzz-float { 0%, 100% { transform: translateY(0); opacity: 1; } 50% { transform: translateY(-8px); opacity: .7; } }
+.wolf-runner .wolf-legs-a path, .wolf-runner .wolf-legs-b path { transform-box: fill-box; transform-origin: 50% 0; }
+.wolf-runner .wolf-legs-a path { animation: leg-swing .16s steps(2) infinite; }
+.wolf-runner .wolf-legs-b path { animation: leg-swing .16s steps(2) infinite reverse; }
+
+/* phones: numbers in JetBrains Mono so counters never jitter */
+.theme-play .num-big { font-family: var(--f-mono); }
+
+/* control desk: touch targets ≥ 48px for laptop trackpads and iPad fingers */
+.theme-admin .btn-toy { min-height: 48px; }
+.theme-admin input:not([type=checkbox]):not([type=radio]), .theme-admin select, .theme-admin textarea {
+  min-height: 44px; background: var(--surface); color: var(--on); border: 2px solid var(--line); border-radius: 10px;
+}
+.theme-admin input:focus-visible, .theme-admin textarea:focus-visible { outline: 3px solid var(--foil); outline-offset: 1px; }
+
+/* control desk: gold text darkened so it stays readable on cream */
+.theme-admin .text-gold { color: #9A6500; }
