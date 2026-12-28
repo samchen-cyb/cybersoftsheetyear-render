@@ -4,6 +4,7 @@ import { useGame } from '../../hooks/useGame';
 import { ArmButton, Modal, PaperCard, StatusLight, ToyButton } from '../../components/ui';
 import { EarTag, QuizShape } from '../../components/svg/Props';
 import { adminPin } from '../../lib/storage';
+import { DEFAULT_HERD } from '../../services/defaultHerd';
 import {
   CONFIRM_TOKEN, GAME_NAMES, GAME_ORDER, isTrial, stageName, stageOf,
   type AdminCommand, type Choice, type GameId, type HerdQuestion, type Snapshot, type Stage,
@@ -150,7 +151,7 @@ function Console() {
       <div className="mx-auto max-w-[1400px] p-4">
         {tab === 'live' && <LiveDesk snapshot={snapshot} run={run} />}
         {tab === 'stages' && <StageEditor snapshot={snapshot} run={run} />}
-        {tab === 'herd' && <HerdTab run={run} locked={snapshot.game?.game === 'herd' && snapshot.phase.kind === 'playing'} />}
+        {tab === 'herd' && <HerdTab run={run} perRound={snapshot.options.herdPerRound} locked={snapshot.game?.game === 'herd' && snapshot.phase.kind === 'playing'} />}
       </div>
 
       {toast && (
@@ -432,12 +433,12 @@ function ConfirmModal({ danger, onClose, run }: { danger: Danger | null; onClose
 }
 
 // ───────────────────────────── herd editor ─────────────────────────────
-function HerdTab({ run, locked }: { run: Run; locked: boolean }) {
+function HerdTab({ run, perRound, locked }: { run: Run; perRound: number; locked: boolean }) {
   const { admin } = useGame();
-  return admin ? <HerdEditor herd={admin.herd} run={run} locked={locked} /> : null;
+  return admin ? <HerdEditor herd={admin.herd} played={admin.herdPlayed} perRound={perRound} run={run} locked={locked} /> : null;
 }
 
-function HerdEditor({ herd, run, locked }: { herd: HerdQuestion[]; run: Run; locked: boolean }) {
+function HerdEditor({ herd, played, perRound, run, locked }: { herd: HerdQuestion[]; played: string[]; perRound: number; run: Run; locked: boolean }) {
   const [sel, setSel] = useState<string | null>(herd[0]?.id ?? null);
   const [draft, setDraft] = useState<HerdQuestion | null>(null);
   const current = herd.find(q => q.id === sel) ?? null;
@@ -448,6 +449,9 @@ function HerdEditor({ herd, run, locked }: { herd: HerdQuestion[]; run: Run; loc
     [ids[i], ids[i + d]] = [ids[i + d], ids[i]];
     void run({ type: 'herdReorder', ids }, '已調整順序');
   };
+  // same pick as the engine: bank order, unasked first, then from the top again
+  const next = new Set([...herd.filter(q => !played.includes(q.id)), ...herd.filter(q => played.includes(q.id))].slice(0, perRound).map(q => q.id));
+  const setPer = (value: number) => void run({ type: 'herdPerRound', value }, `每局出 ${value} 題`);
   const filled = draft ? draft.options.filter(o => o.trim()).length : 0;
   return (
     <div className="grid gap-4 lg:grid-cols-[1fr_1.2fr]">
@@ -458,16 +462,26 @@ function HerdEditor({ herd, run, locked }: { herd: HerdQuestion[]; run: Run; loc
           <ToyButton className="ml-auto flex items-center gap-1 px-4" disabled={locked} onClick={() => { setSel(null); setDraft(blank()); }}>
             <Plus className="size-4" strokeWidth={3} />新增
           </ToyButton>
-          <ArmButton label="還原預設 5 題" onConfirm={() => void run({ type: 'herdRestoreDefaults' }, '已還原預設題庫')} />
+          <ArmButton label={`還原預設 ${DEFAULT_HERD.length} 題`} onConfirm={() => void run({ type: 'herdRestoreDefaults' }, '已還原預設題庫')} />
         </div>
         <p className="mb-3 text-on-soft">沒有標準答案：大家選你覺得最多人會選的，選到最多人那一個的得 20 分。</p>
+        <div className="mb-3 flex flex-wrap items-center gap-3">
+          <span className="font-black">每局出題數</span>
+          <ToyButton className="size-12 px-0" aria-label="減少每局題數" disabled={locked || perRound <= 1} onClick={() => setPer(perRound - 1)}>−</ToyButton>
+          <span className="num-tab w-8 text-center text-xl">{perRound}</span>
+          <ToyButton className="size-12 px-0" aria-label="增加每局題數" disabled={locked || perRound >= 20} onClick={() => setPer(perRound + 1)}>+</ToyButton>
+          <span className="text-sm text-on-soft">照清單順序出，出過的會跳過，全部出完再從頭。</span>
+          {played.length > 0 && <ToyButton className="px-3 text-sm" disabled={locked} onClick={() => void run({ type: 'herdClearPlayed' }, '已清除出題紀錄')}>清除出題紀錄</ToyButton>}
+        </div>
         <ol className="flex flex-col gap-2">
           {herd.map((q, i) => (
             <li key={q.id} className="flex min-h-12 cursor-pointer items-center gap-2 rounded-[10px] border-2 px-3 py-1"
               style={{ borderColor: sel === q.id ? 'var(--foil)' : 'var(--line)', background: sel === q.id ? 'rgba(212,175,55,.14)' : 'transparent' }} onClick={() => setSel(q.id)}>
               <span className="num-tab w-6">{i + 1}</span>
               <span className="min-w-0 flex-1 truncate">{q.text}</span>
-              <span className="text-sm text-on-soft">{q.options.length} 選項</span>
+              {!locked && next.has(q.id) && <span className="whitespace-nowrap rounded-full bg-gold px-2 text-sm font-black" style={{ color: '#18181B' }}>下一局</span>}
+              {played.includes(q.id) && <span className="whitespace-nowrap text-sm text-on-soft">已出過</span>}
+              <span className="whitespace-nowrap text-sm text-on-soft">{q.options.length} 選項</span>
               <ToyButton className="grid size-11 place-items-center px-0" aria-label="上移" disabled={locked || i === 0} onClick={e => { e.stopPropagation(); move(i, -1); }}><ArrowUp className="size-4" strokeWidth={3} /></ToyButton>
               <ToyButton className="grid size-11 place-items-center px-0" aria-label="下移" disabled={locked || i === herd.length - 1} onClick={e => { e.stopPropagation(); move(i, 1); }}><ArrowDown className="size-4" strokeWidth={3} /></ToyButton>
             </li>

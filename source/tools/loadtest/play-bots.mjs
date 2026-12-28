@@ -175,7 +175,7 @@ class Bot {
 
     switch (g.game) {
       case 'count':
-        if (g.sub === 'answer') once('count', rand(800, 9000), () => this.invoke('SubmitCount', Math.round(rand(35, 65))));
+        if (g.sub === 'answer') once('count', rand(800, 9000), () => this.invoke('SubmitCount', Math.round(rand(10, 32))));
         break;
       case 'herd':
         if (g.sub === 'question' && g.question) {

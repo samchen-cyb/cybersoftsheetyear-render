@@ -61,7 +61,7 @@ export class MockBots {
         case 'count':
           if (g.sub === 'answer' && !g.guesses.has(b.id)) {
             const at = b.plan.get('count') ?? b.plan.set('count', now + 800 + Math.random() * 9000).get('count')!;
-            if (now >= at) e.submitCount(b.conn, Math.max(0, g.actual + Math.round((Math.random() - .5) * 18)));
+            if (now >= at) e.submitCount(b.conn, Math.max(0, g.actual + Math.round((Math.random() - .5) * 12)));
           }
           break;
         case 'race':

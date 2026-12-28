@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import { useGame, useRemaining } from '../../hooks/useGame';
 import { Sheep } from '../../components/svg/Sheep';
-import { EarTag, Fence, Scissors } from '../../components/svg/Props';
+import { EarTag, Scissors } from '../../components/svg/Props';
 import { Zap } from 'lucide-react';
 import { Doodle } from '../../components/svg/Fun';
 import { SwirlImage, artTop } from '../../components/SwirlImage';
@@ -12,7 +12,16 @@ import { sfx } from './sound';
 
 function Illustration({ game }: { game: GameId }) {
   switch (game) {
-    case 'count': return <div className="flex items-end"><Sheep pose="jump" tagColor={2} className="w-[55%]" /><Fence className="w-[40%]" /></div>;
+    case 'count': return (
+      <div className="flex flex-col items-center gap-[2cqh]">
+        {([['向右 +1', false, false], ['向左 −1', true, false], ['黃金羊 +2', false, true]] as const).map(([label, flip, gold]) => (
+          <div key={label} className="flex w-full items-center gap-[2cqh]">
+            <span className="w-[46%]" style={{ transform: flip ? 'scaleX(-1)' : undefined }}><Sheep pose="jump" gold={gold} className="w-full" /></span>
+            <span className="whitespace-nowrap font-black" style={{ fontSize: 'var(--fs-host-body)' }}>{label}</span>
+          </div>
+        ))}
+      </div>
+    );
     case 'race': return <Sheep pose="run" tagColor={6} className="w-full" />;
     case 'shear': return <div className="relative"><Sheep tagColor={5} className="w-full" /><Scissors open={0.6} className="absolute -bottom-[10%] -left-[10%] w-1/2" /></div>;
     case 'icecream': return <SwirlImage className="mx-auto h-[46cqh]" alt="示範霜淇淋" />;

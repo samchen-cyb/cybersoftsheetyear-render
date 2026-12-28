@@ -3,8 +3,8 @@ import type { GameId } from '../services/IGameClient';
 /** Rules shown on the host rules card (long) and on phones (short). */
 export const RULES: Record<GameId, { host: string[]; phone: string; scoring: string }> = {
   count: {
-    host: ['羊群會用不同速度跳過中間的木柵欄', '用手機的 +1 鍵邊看邊數，數完送出總隻數', '最接近正確答案的前 10 名得分'],
-    phone: '看大螢幕，每跳過一隻就按一下 +1，數完送出。',
+    host: ['羊群會從兩邊用不同速度跳過中間的木柵欄', '往右跑的羊 +1，往左跑的羊 −1，黃金羊 +2', '用手機的按鍵邊看邊加減，羊跑完後 10 秒內送出總數', '最接近正確答案的前 10 名得分'],
+    phone: '看大螢幕：往右 +1、往左 −1、黃金羊 +2，數完送出總數。',
     scoring: '最接近的前 10 名得分',
   },
   herd: {

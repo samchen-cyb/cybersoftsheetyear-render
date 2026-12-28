@@ -2,7 +2,7 @@
 // Server/Game/GameEngine.cs implements the same rules for production.
 import {
   CONFIRM_TOKEN, GAME_ORDER,
-  type AdminCommand, type HerdQuestion, type CircleBest, type Stage, type TapGame, type AdminState, type CommandResult, type GameId, type GameState, type Jump,
+  type AdminCommand, type HerdQuestion, type CircleBest, type Stage, type TapGame, type AdminState, type CommandResult, type GameId, type GameState, type FlockTally, type Jump,
   type LivePatch, type Phase, type PlayerSelf, type PlayerTag, type RankRow,
   type RegisterResult, type Role, type SelfGame, type ServerEvents, type Snapshot, type TagColor,
 } from './IGameClient';
@@ -15,6 +15,8 @@ const ICE_MS = 60_000;
 const ICE_SLACK_MS = 3000;  // network jitter allowed when checking how fast an ice cream grows      // a round: several ice creams of up to 45 s each
 const HERD_PTS = 20;       // per question, for picking the majority
 const HERD_MS = 10_000;
+const HERD_PER_ROUND = 8, HERD_PER_ROUND_MAX = 20;
+const COUNT_ANSWER_MS = 10_000;
 const FLASH_ROUNDS = 3, FLASH_TRIAL_ROUNDS = 2, FLASH_GO_MS = 2500, FLASH_BETWEEN_MS = 3000;
 /** practice runs use demo questions so the real ones stay secret */
 const DEMO_HERD: HerdQuestion[] = [{ id: 'demo', text: '試玩題：粽子你吃哪一派？', options: ['北部粽', '南部粽'] }];
@@ -34,7 +36,36 @@ const CROSS_MS: Record<1 | 2 | 3, number> = { 1: 3400, 2: 2500, 3: 1800 };
 /** first jump: 0.55 × the slowest crossing (1870 ms) plus a beat, so no sheep appears mid-field */
 const FLOCK_LEAD_MS = 2400;
 
-type CountG = { game: 'count'; sub: 'flock' | 'answer' | 'reveal'; endsAt?: number; actual: number; jumps: Jump[]; startAt: number;
+const rnd = (n: number) => Math.floor(Math.random() * n);
+/** One 數羊 round: sheep running right (+1), left (-1) and golden ones (+2) over about 18 s. The running total never drops below 0. */
+export function makeFlock(trial: boolean): { jumps: Jump[]; actual: number; tally: FlockTally; end: number } {
+  const n = trial ? 10 + rnd(3) : 28 + rnd(7); // practice: a short flock
+  const left = trial ? 2 + rnd(2) : 6 + rnd(4);
+  const gold = trial ? 1 + rnd(2) : 3 + rnd(3);
+  const vals: Jump['v'][] = Array.from({ length: n }, (_, i) => (i < left ? -1 : i < left + gold ? 2 : 1));
+  for (let i = n - 1; i > 0; i--) { const k = rnd(i + 1); [vals[i], vals[k]] = [vals[k], vals[i]]; }
+  for (let i = 0, sum = 0; i < n; sum += vals[i++]) {
+    if (vals[i] < 0 && sum === 0) { const k = vals.findIndex((v, x) => x > i && v > 0); [vals[i], vals[k]] = [vals[k], vals[i]]; }
+  }
+  const jumps: Jump[] = [];
+  // a jump time is when the sheep is over the fence; it enters at its edge 0.55 × its crossing time
+  // earlier, so the first jump waits long enough for even the slowest sheep to walk in from the edge
+  let t = FLOCK_LEAD_MS;
+  while (jumps.length < n) {
+    const burst = 1 + rnd(4);
+    const speed = (1 + rnd(3)) as 1 | 2 | 3;
+    for (let i = 0; i < burst && jumps.length < n; i++) {
+      jumps.push({ t: Math.round(t), speed, lane: rnd(3), v: vals[jumps.length] });
+      t += 170 + Math.random() * 230;
+    }
+    t += 150 + Math.random() * 450;
+  }
+  // 0.6 × the crossing time after its jump a sheep has left the screen
+  const end = Math.round(Math.max(...jumps.map(j => j.t + 0.6 * CROSS_MS[j.speed])));
+  return { jumps, actual: vals.reduce((a, v) => a + v, 0), tally: { right: n - left - gold, left, gold }, end };
+}
+
+type CountG = { game: 'count'; sub: 'flock' | 'answer' | 'reveal'; endsAt?: number; actual: number; tally: FlockTally; jumps: Jump[]; startAt: number;
   guesses: Map<string, { v: number; at: number }>; top10: RankRow[]; mine: Map<string, { rank: number; pts: number }> };
 type RaceG = { game: 'race'; mode: 'shake' | 'tap'; goal: number; rate: number; startAt: number; endsAt: number;
   counts: Map<string, number>; raw: Map<string, number>; order: string[]; seqs: Map<string, number>; mine: Map<string, { rank: number; pts: number }> };
@@ -64,7 +95,7 @@ const iceCm = (maxY: number) => Math.round((maxY / BEAD_SCALE + ROPE_R) * 100) /
 const flashBest = (t: number[]) => { const v = t.filter(x => x > 0); return v.length ? Math.min(...v) : 0; };
 
 export interface EngineSave {
-  players: PlayerRec[]; herd?: HerdQuestion[]; completed: string[];
+  players: PlayerRec[]; herd?: HerdQuestion[]; herdPlayed?: string[]; completed: string[];
   stages?: Stage[]; current?: string | null;
   roomCode: string; options: Snapshot['options']; tagSeq: number;
   phase: Phase; prevRanks: [string, number][];
@@ -83,7 +114,8 @@ export class GameEngine {
   private stages: Stage[] = DEFAULT_STAGES();
   private current: string | null = null;  // stage the phase belongs to
   herd: HerdQuestion[] = structuredClone(DEFAULT_HERD);
-  private options: Snapshot['options'] = { raceMode: 'tap' };
+  private herdPlayed = new Set<string>(); // question ids asked in real rounds
+  private options: Snapshot['options'] = { raceMode: 'tap', herdPerRound: HERD_PER_ROUND };
   g: G | null = null;
   private roundPoints = new Map<string, number>();
   private prevRanks = new Map<string, number>();
@@ -368,7 +400,7 @@ export class GameEngine {
           return this.setPhase({ kind: 'rules', game: cur });
         }
         for (const r of this.players.values()) r.totalScore = 0;
-        this.completed.clear(); this.prevRanks.clear();
+        this.completed.clear(); this.herdPlayed.clear(); this.prevRanks.clear();
         this.roundPoints.clear(); this.g = null; this.current = null;
         this.dSelfAll = true;
         return this.setPhase({ kind: 'lobby' });
@@ -397,7 +429,12 @@ export class GameEngine {
       }
       case 'herdRestoreDefaults':
         if (this.g?.game === 'herd' && this.phase.kind === 'playing') return fail('羊群心理學進行中，結束後再編輯');
-        this.herd = structuredClone(DEFAULT_HERD); this.dAdmin = true; return ok();
+        this.herd = structuredClone(DEFAULT_HERD); this.herdPlayed.clear(); this.dAdmin = true; return ok();
+      case 'herdPerRound':
+        if (!Number.isInteger(cmd.value) || cmd.value < 1 || cmd.value > HERD_PER_ROUND_MAX) return fail(`每局題數要 1～${HERD_PER_ROUND_MAX}`);
+        this.options.herdPerRound = cmd.value; this.dSnap = true; return ok();
+      case 'herdClearPlayed':
+        this.herdPlayed.clear(); this.dAdmin = true; return ok();
       case 'playerRemove': {
         const r = this.players.get(cmd.id);
         if (!r) return fail('找不到玩家');
@@ -475,22 +512,8 @@ export class GameEngine {
     const online = this.onlineIds();
     switch (game) {
       case 'count': {
-        const actual = trial ? 12 + Math.floor(Math.random() * 8) : 38 + Math.floor(Math.random() * 25); // practice: a short flock
-        const jumps: Jump[] = [];
-        // a jump time is when the sheep is over the fence; it enters at the left edge 0.55 × its crossing time
-        // earlier, so the first jump waits long enough for even the slowest sheep to walk in from the edge
-        let t = FLOCK_LEAD_MS;
-        while (jumps.length < actual) {
-          const burst = 1 + Math.floor(Math.random() * 4);
-          const speed = (1 + Math.floor(Math.random() * 3)) as 1 | 2 | 3;
-          for (let i = 0; i < burst && jumps.length < actual; i++) {
-            jumps.push({ t: Math.round(t), speed, lane: Math.floor(Math.random() * 3) });
-            t += 140 + Math.random() * 260;
-          }
-          t += 250 + Math.random() * 700;
-        }
-        const end = Math.max(...jumps.map(j => j.t + CROSS_MS[j.speed]));
-        this.g = { game: 'count', sub: 'flock', endsAt: now + end + 600, actual, jumps, startAt: now,
+        const { jumps, actual, tally, end } = makeFlock(trial);
+        this.g = { game: 'count', sub: 'flock', endsAt: now + end + 400, actual, tally, jumps, startAt: now,
           guesses: new Map(), top10: [], mine: new Map() };
         break;
       }
@@ -508,7 +531,7 @@ export class GameEngine {
         this.g = { game: 'icecream', startAt: now, endsAt: now + ICE_MS, pieces: new Map(), best: new Map(), mine: new Map() };
         break;
       case 'herd':
-        this.g = { game: 'herd', questions: structuredClone(trial ? DEMO_HERD : this.herd), sub: 'question', index: -1, qStart: 0, answers: new Map(),
+        this.g = { game: 'herd', questions: structuredClone(trial ? DEMO_HERD : this.herdPick()), sub: 'question', index: -1, qStart: 0, answers: new Map(),
           totals: new Map(), totalMs: new Map(), lastPts: new Map(), dist: [], majority: [] };
         this.herdNext();
         break;
@@ -612,7 +635,7 @@ export class GameEngine {
   // ── count
   private countToAnswer() {
     const g = this.g as CountG;
-    g.sub = 'answer'; g.endsAt = Date.now() + 15_000;
+    g.sub = 'answer'; g.endsAt = Date.now() + COUNT_ANSWER_MS;
     this.dSnap = this.dSelfAll = true; this.dLive = true;
   }
   private countReveal() {
@@ -628,9 +651,18 @@ export class GameEngine {
   }
 
   // ── herd
+  /** The next round's questions: bank order, unasked first; when those run out, start again from the top. */
+  private herdPick(): HerdQuestion[] {
+    const fresh = this.herd.filter(q => !this.herdPlayed.has(q.id));
+    return [...fresh, ...this.herd.filter(q => this.herdPlayed.has(q.id))].slice(0, this.options.herdPerRound);
+  }
   private herdNext() {
     const g = this.g as HerdG;
     g.index++;
+    if (!this.trial && g.questions[g.index]) {
+      if (this.herd.every(q => this.herdPlayed.has(q.id))) this.herdPlayed.clear(); // whole bank asked: new cycle
+      this.herdPlayed.add(g.questions[g.index].id); this.dAdmin = true;
+    }
     g.sub = 'question'; g.answers.clear(); g.lastPts.clear(); g.majority = [];
     g.dist = new Array<number>(g.questions[g.index]?.options.length ?? 0).fill(0);
     g.qStart = Date.now(); g.endsAt = g.qStart + HERD_MS;
@@ -845,7 +877,7 @@ export class GameEngine {
       case 'count':
         return { game: 'count', sub: g.sub, endsAt: g.endsAt, answered: g.guesses.size,
           flock: host ? { startAt: g.startAt, jumps: g.jumps } : undefined,
-          actual: g.sub === 'reveal' ? g.actual : undefined, top10: g.sub === 'reveal' ? g.top10 : undefined };
+          actual: g.sub === 'reveal' ? g.actual : undefined, tally: g.sub === 'reveal' ? g.tally : undefined, top10: g.sub === 'reveal' ? g.top10 : undefined };
       case 'race':
         return { game: 'race', sub: 'running', endsAt: g.endsAt, goal: g.goal, mode: g.mode, lanes: this.raceLanes(g),
           finishers: g.order.length, participants: [...g.counts.values()].filter(c => c > 0).length };
@@ -952,7 +984,7 @@ export class GameEngine {
     return {
       players: [...this.players.values()].sort((a, b) => ranks.get(a.tag.id)! - ranks.get(b.tag.id)!)
         .map(r => ({ player: r.tag, totalScore: r.totalScore, rank: ranks.get(r.tag.id)!, online: online.has(r.tag.id) })),
-      herd: this.herd,
+      herd: this.herd, herdPlayed: [...this.herdPlayed],
     };
   }
 
@@ -960,7 +992,7 @@ export class GameEngine {
   save(): EngineSave {
     const p = this.phase;
     const phase: Phase = p.kind === 'playing' || p.kind === 'countdown' ? { kind: 'rules', game: p.game } : p;
-    return { players: [...this.players.values()], herd: this.herd,
+    return { players: [...this.players.values()], herd: this.herd, herdPlayed: [...this.herdPlayed],
       completed: [...this.completed], stages: this.stages, current: this.current, roomCode: this.roomCode, options: this.options, tagSeq: this.tagSeq,
       phase, prevRanks: [...this.prevRanks] };
   }
@@ -968,12 +1000,13 @@ export class GameEngine {
     this.players.clear(); this.byToken.clear(); this.byEmp.clear();
     for (const r of s.players) { this.players.set(r.tag.id, r); this.byToken.set(r.token, r.tag.id); this.byEmp.set(r.tag.empNo, r.tag.id); }
     if (s.herd?.length) this.herd = s.herd;
+    this.herdPlayed = new Set(s.herdPlayed ?? []);
     this.stages = s.stages?.filter(x => GAME_ORDER.includes(x.game)) ?? [];
     if (!this.stages.length) this.stages = DEFAULT_STAGES();
     const ids = new Set(this.stages.map(x => x.id));
     this.completed = new Set(s.completed.filter(id => ids.has(id)));
     this.current = s.current && this.stages.some(x => x.id === s.current) ? s.current : null;
-    this.roomCode = s.roomCode; this.options = { raceMode: s.options.raceMode }; this.tagSeq = s.tagSeq;
+    this.roomCode = s.roomCode; this.options = { raceMode: s.options.raceMode, herdPerRound: s.options.herdPerRound ?? HERD_PER_ROUND }; this.tagSeq = s.tagSeq;
     this.phase = 'game' in s.phase && !GAME_ORDER.includes(s.phase.game) ? { kind: 'lobby' } : s.phase; this.prevRanks = new Map(s.prevRanks); this.g = null;
     this.dSnap = this.dAdmin = this.dSelfAll = true;
   }

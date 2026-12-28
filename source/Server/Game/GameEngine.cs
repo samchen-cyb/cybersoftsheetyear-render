@@ -16,6 +16,7 @@ public sealed partial class GameEngine
     static readonly Dictionary<int, long> CrossMs = new() { [1] = 3400, [2] = 2500, [3] = 1800 };
     /// <summary>first jump: 0.55 × the slowest crossing (1870 ms) plus a beat, so no sheep appears mid-field</summary>
     const long FlockLeadMs = 2400;
+    const long CountAnswerMs = 10_000;
     static int RankPoints(int r) => r switch { 1 => 100, 2 => 80, 3 => 60, <= 10 => 40, _ => 10 };
     public static long Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 

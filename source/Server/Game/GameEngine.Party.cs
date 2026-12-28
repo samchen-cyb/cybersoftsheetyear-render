@@ -7,11 +7,13 @@ public sealed partial class GameEngine
 {
     const int HerdPts = 20;            // per question, for picking the majority
     const long HerdMs = 10_000;
+    const int HerdPerRoundMax = 20;
     const int FlashRounds = 3, FlashTrialRounds = 2;
     const long FlashGoMs = 2500, FlashBetweenMs = 3000;
     const int FlashMinMs = 100, FlashMaxMs = 2500, FlashMissMs = 1000;
 
     public List<HerdQuestion> Herd = DefaultHerd.Create();
+    HashSet<string> _herdPlayed = new(); // question ids asked in real rounds
 
     sealed class HerdG
     {
@@ -67,7 +69,7 @@ public sealed partial class GameEngine
         switch (game)
         {
             case "herd":
-                _g = new HerdG { Questions = trial ? DefaultHerd.Demo() : Herd.ToList() };
+                _g = new HerdG { Questions = trial ? DefaultHerd.Demo() : HerdPick() };
                 HerdNext();
                 return true;
             case "flash":
@@ -158,16 +160,29 @@ public sealed partial class GameEngine
             }
             case "herdRestoreDefaults":
                 if (_g is HerdG && Phase.Kind == "playing") return CommandResult.Fail("羊群心理學進行中，結束後再編輯");
-                Herd = DefaultHerd.Create(); _dAdmin = SaveDirty = true; return CommandResult.Success;
+                Herd = DefaultHerd.Create(); _herdPlayed.Clear(); _dAdmin = SaveDirty = true; return CommandResult.Success;
+            case "herdPerRound":
+                if (!cmd.TryGetProperty("value", out var pv) || !pv.TryGetInt32(out var per) || per is < 1 or > HerdPerRoundMax) return CommandResult.Fail($"每局題數要 1～{HerdPerRoundMax}");
+                _options.HerdPerRound = per; _dSnap = SaveDirty = true; return CommandResult.Success;
+            case "herdClearPlayed":
+                _herdPlayed.Clear(); _dAdmin = SaveDirty = true; return CommandResult.Success;
         }
         return null;
     }
 
     // ── herd
+    /// <summary>The next round's questions: bank order, unasked first; when those run out, start again from the top.</summary>
+    List<HerdQuestion> HerdPick() => Herd.Where(q => !_herdPlayed.Contains(q.Id)).Concat(Herd.Where(q => _herdPlayed.Contains(q.Id))).Take(_options.HerdPerRound).ToList();
+
     void HerdNext()
     {
         var h = (HerdG)_g!;
         h.Index++;
+        if (!Trial && h.Index < h.Questions.Count)
+        {
+            if (Herd.All(q => _herdPlayed.Contains(q.Id))) _herdPlayed.Clear(); // whole bank asked: new cycle
+            _herdPlayed.Add(h.Questions[h.Index].Id); _dAdmin = SaveDirty = true;
+        }
         h.Sub = "question"; h.Answers.Clear(); h.LastPts.Clear(); h.Majority = [];
         h.Dist = new int[h.Index < h.Questions.Count ? h.Questions[h.Index].Options.Length : 0];
         h.QStart = Now; h.EndsAt = h.QStart + HerdMs;

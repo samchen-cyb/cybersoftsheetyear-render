@@ -35,6 +35,8 @@ public sealed class HerdQuestion
 public sealed class GameOptions
 {
     public string RaceMode { get; set; } = "tap"; // tap | shake
+    /// <summary>羊群心理學一局出幾題</summary>
+    public int HerdPerRound { get; set; } = 8;
 }
 
 /// <summary>Global phase. Fields that don't apply stay null and are omitted from JSON.</summary>
@@ -70,6 +72,7 @@ public sealed class SavedState
 {
     public List<PlayerRecord> Players { get; set; } = [];
     public List<HerdQuestion>? Herd { get; set; }
+    public List<string> HerdPlayed { get; set; } = [];  // question ids already asked
     public List<string> Completed { get; set; } = [];   // stage ids
     public List<Stage>? Stages { get; set; }
     public string? Current { get; set; }

@@ -7,7 +7,7 @@ public sealed partial class GameEngine
     // ── per-game state ──
     sealed class CountG
     {
-        public string Sub = "flock"; public long? EndsAt; public int Actual; public List<object> Jumps = new(); public long StartAt;
+        public string Sub = "flock"; public long? EndsAt; public int Actual; public object? Tally; public List<object> Jumps = new(); public long StartAt;
         public Dictionary<string, (int V, long At)> Guesses = new(); public List<RankRow> Top10 = new();
         public Dictionary<string, (int Rank, int Pts)> Mine = new();
     }
@@ -120,7 +120,7 @@ public sealed partial class GameEngine
                     RevertRound(); _g = null; return SetPhase(Phase.Rules(cur));
                 }
                 foreach (var r in Players.Values) r.TotalScore = 0;
-                _completed.Clear(); _prevRanks.Clear(); _roundPoints.Clear(); _g = null; _current = null;
+                _completed.Clear(); _herdPlayed.Clear(); _prevRanks.Clear(); _roundPoints.Clear(); _g = null; _current = null;
                 _dSelfAll = SaveDirty = true;
                 return SetPhase(Phase.Lobby());
             case "playerRemove":
@@ -217,25 +217,7 @@ public sealed partial class GameEngine
         {
             case "count":
             {
-                var actual = trial ? 12 + rnd.Next(8) : 38 + rnd.Next(25); // practice: a short flock
-                var jumps = new List<(long T, int Speed, int Lane)>();
-                // a jump time is when the sheep is over the fence; it enters at the left edge 0.55 × its crossing time
-                // earlier, so the first jump waits long enough for even the slowest sheep to walk in from the edge
-                double t = FlockLeadMs;
-                while (jumps.Count < actual)
-                {
-                    var burst = 1 + rnd.Next(4);
-                    var speed = 1 + rnd.Next(3);
-                    for (var i = 0; i < burst && jumps.Count < actual; i++)
-                    {
-                        jumps.Add(((long)t, speed, rnd.Next(3)));
-                        t += 140 + rnd.NextDouble() * 260;
-                    }
-                    t += 250 + rnd.NextDouble() * 700;
-                }
-                var end = jumps.Max(j => j.T + CrossMs[j.Speed]);
-                _g = new CountG { Sub = "flock", EndsAt = now + end + 600, Actual = actual, StartAt = now,
-                    Jumps = jumps.Select(j => (object)new { t = j.T, speed = j.Speed, lane = j.Lane }).ToList() };
+                _g = MakeFlock(trial, now);
                 break;
             }
             case "race":
@@ -335,10 +317,43 @@ public sealed partial class GameEngine
     }
 
     // ── count
+    /// <summary>One 數羊 round: sheep running right (+1), left (-1) and golden ones (+2) over about 18 s. The running total never drops below 0.</summary>
+    static CountG MakeFlock(bool trial, long now)
+    {
+        var rnd = Random.Shared;
+        var n = trial ? 10 + rnd.Next(3) : 28 + rnd.Next(7); // practice: a short flock
+        var left = trial ? 2 + rnd.Next(2) : 6 + rnd.Next(4);
+        var gold = trial ? 1 + rnd.Next(2) : 3 + rnd.Next(3);
+        var vals = Enumerable.Range(0, n).Select(i => i < left ? -1 : i < left + gold ? 2 : 1).ToArray();
+        rnd.Shuffle(vals);
+        for (int i = 0, sum = 0; i < n; sum += vals[i++])
+            if (vals[i] < 0 && sum == 0) { var k = Array.FindIndex(vals, i, v => v > 0); (vals[i], vals[k]) = (vals[k], vals[i]); }
+        var jumps = new List<(long T, int Speed, int Lane, int V)>();
+        // a jump time is when the sheep is over the fence; it enters at its edge 0.55 × its crossing time
+        // earlier, so the first jump waits long enough for even the slowest sheep to walk in from the edge
+        double t = FlockLeadMs;
+        while (jumps.Count < n)
+        {
+            var burst = 1 + rnd.Next(4);
+            var speed = 1 + rnd.Next(3);
+            for (var i = 0; i < burst && jumps.Count < n; i++)
+            {
+                jumps.Add(((long)t, speed, rnd.Next(3), vals[jumps.Count]));
+                t += 170 + rnd.NextDouble() * 230;
+            }
+            t += 150 + rnd.NextDouble() * 450;
+        }
+        // 0.6 × the crossing time after its jump a sheep has left the screen
+        var end = (long)jumps.Max(j => j.T + 0.6 * CrossMs[j.Speed]);
+        return new CountG { Sub = "flock", EndsAt = now + end + 400, StartAt = now, Actual = vals.Sum(),
+            Tally = new { right = n - left - gold, left, gold },
+            Jumps = jumps.Select(j => (object)new { t = j.T, speed = j.Speed, lane = j.Lane, v = j.V }).ToList() };
+    }
+
     void CountToAnswer()
     {
         var c = (CountG)_g!;
-        c.Sub = "answer"; c.EndsAt = Now + 15_000;
+        c.Sub = "answer"; c.EndsAt = Now + CountAnswerMs;
         _dSnap = _dSelfAll = _dLive = true;
     }
 

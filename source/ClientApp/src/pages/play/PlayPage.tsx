@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Minus, Plus, Send, Smartphone, Zap } from 'lucide-react';
+import { Send, Smartphone, Zap } from 'lucide-react';
 import { useGame, useRemaining } from '../../hooks/useGame';
 import { requestMotion, useMotionState, useShake } from '../../hooks/useShake';
 import { Sheep } from '../../components/svg/Sheep';
@@ -266,7 +266,8 @@ function CountPad({ state, self }: { state: Extract<Snapshot['game'], { game: 'c
       <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center">
         <p className="text-fs-lg">正確答案</p>
         <p className="num-big text-fs-hero">{state.actual}</p>
-        <p className="text-fs-lg">{mine?.submitted !== undefined ? `你猜 ${mine.submitted}，差 ${Math.abs(mine.submitted - (state.actual ?? 0))} 隻` : '這一輪你沒有送出'}</p>
+        {state.tally && <p>向右 {state.tally.right} 隻、向左 {state.tally.left} 隻、黃金羊 {state.tally.gold} 隻</p>}
+        <p className="text-fs-lg">{mine?.submitted !== undefined ? `你猜 ${mine.submitted}，差 ${Math.abs(mine.submitted - (state.actual ?? 0))}` : '這一輪你沒有送出'}</p>
         {mine?.roundRank ? <p className="text-fs-xl font-black">第 {mine.roundRank} 名，+{mine.points} 分</p> : null}
       </div>
     );
@@ -276,35 +277,31 @@ function CountPad({ state, self }: { state: Extract<Snapshot['game'], { game: 'c
     <>
       <InfoCard>
         <div className="flex items-baseline justify-between">
-          <span className="text-fs-lg">{state.sub === 'flock' ? '盯著大螢幕數羊' : sent !== undefined ? '已送出' : '數完了，送出答案'}</span>
+          <span className="text-fs-lg">{state.sub === 'flock' ? '盯著大螢幕，加加減減' : sent !== undefined ? '已送出' : '數完了，送出答案'}</span>
           {state.sub === 'answer' && <TimeLeft endsAt={state.endsAt} />}
         </div>
       </InfoCard>
       <div className="flex flex-1 flex-col items-center justify-center">
         <span className="num-big text-[28vw]">{sent ?? n}</span>
-        <span className="text-fs-lg">隻</span>
       </div>
       {sent === undefined && (
-        <div className="grid h-[45%] grid-cols-[1fr_2fr] gap-3">
-          <ToyButton aria-label="減一" className="flex items-center justify-center" onPointerDown={() => { haptics.tap(); setN(x => Math.max(0, x - 1)); }}>
-            <Minus className="size-12" strokeWidth={3} />
-          </ToyButton>
-          {state.sub === 'flock' ? (
-            <ToyButton tone="grass" aria-label="加一" className="flex items-center justify-center" onPointerDown={() => { haptics.tap(); setN(x => Math.min(999, x + 1)); }}>
-              <Plus className="size-20" strokeWidth={3} />
+        <div className="flex h-[45%] flex-col gap-3">
+          <div className="grid flex-1 grid-cols-3 gap-3">
+            {([[-1, '−1', '向左', undefined], [1, '+1', '向右', 'grass'], [2, '+2', '黃金羊', 'gold']] as const).map(([d, big, small, tone]) => (
+              <ToyButton key={d} tone={tone} aria-label={`${small} ${big}`} className="flex flex-col items-center justify-center gap-1"
+                onPointerDown={() => { haptics.tap(); setN(x => Math.max(0, Math.min(999, x + d))); }}>
+                <span className="num-big text-[13vw] leading-none">{big}</span>
+                <span className="text-fs-lg font-black">{small}</span>
+              </ToyButton>
+            ))}
+          </div>
+          {state.sub === 'answer' && (
+            <ToyButton className="flex min-h-16 items-center justify-center gap-2 text-fs-lg font-black" onClick={async () => {
+              const r = await client.submitCount(n);
+              setErr(r.ok ? '' : r.error);
+            }}>
+              <Send className="size-6" strokeWidth={3} />送出 {n}
             </ToyButton>
-          ) : (
-            <div className="grid grid-rows-2 gap-3">
-              <ToyButton tone="grass" aria-label="加一" className="flex items-center justify-center" onPointerDown={() => { haptics.tap(); setN(x => Math.min(999, x + 1)); }}>
-                <Plus className="size-12" strokeWidth={3} />
-              </ToyButton>
-              <ToyButton tone="gold" className="flex items-center justify-center gap-2 text-fs-lg font-black" onClick={async () => {
-                const r = await client.submitCount(n);
-                setErr(r.ok ? '' : r.error);
-              }}>
-                <Send className="size-6" strokeWidth={3} />送出 {n} 隻
-              </ToyButton>
-            </div>
           )}
         </div>
       )}

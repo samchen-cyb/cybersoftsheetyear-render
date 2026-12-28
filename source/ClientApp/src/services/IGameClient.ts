@@ -51,13 +51,16 @@ export type Phase =
   | { kind: 'leaderboard'; top10: RankRow[]; movers: Record<string, number> };
 
 // ───────── per-game public state ─────────
-export interface Jump { t: number; speed: 1 | 2 | 3; lane: number }
+/** v is what the sheep is worth: +1 runs right, -1 runs left, +2 is a golden sheep (always runs right). */
+export interface Jump { t: number; speed: 1 | 2 | 3; lane: number; v: 1 | -1 | 2 }
+/** how many sheep of each kind jumped; the answer is right - left + gold * 2 */
+export interface FlockTally { right: number; left: number; gold: number }
 export interface RaceLane { player: PlayerTag; progress: number; finished: boolean }
 
 export type CountState = {
   game: 'count'; sub: 'flock' | 'answer' | 'reveal'; endsAt?: number; answered: number;
   flock?: { startAt: number; jumps: Jump[] }; // host only — players never receive the answer
-  actual?: number; top10?: RankRow[];
+  actual?: number; tally?: FlockTally; top10?: RankRow[];
 };
 export type RaceState = {
   game: 'race'; sub: 'running'; endsAt: number; goal: number; mode: 'shake' | 'tap';
@@ -101,7 +104,7 @@ export interface Snapshot {
   current?: string;
   /** stage ids already played */
   completed: string[];
-  options: { raceMode: 'shake' | 'tap' };
+  options: { raceMode: 'shake' | 'tap'; herdPerRound: number };
   /** host only, lobby only: the 50 most recent arrivals for the sheep wall */
   lobby?: PlayerTag[];
 }
@@ -141,6 +144,8 @@ export interface AdminPlayerRow { player: PlayerTag; totalScore: number; rank: n
 export interface AdminState {
   players: AdminPlayerRow[];
   herd: HerdQuestion[];
+  /** ids already asked in a real round; the next round takes the first unasked ones */
+  herdPlayed: string[];
 }
 
 export type AdminCommand =
@@ -162,6 +167,8 @@ export type AdminCommand =
   | { type: 'herdDelete'; id: string }
   | { type: 'herdReorder'; ids: string[] }
   | { type: 'herdRestoreDefaults' }
+  | { type: 'herdPerRound'; value: number }
+  | { type: 'herdClearPlayed' }
   | { type: 'playerRemove'; id: string };
 
 export type CommandResult = { ok: true } | { ok: false; error: string };

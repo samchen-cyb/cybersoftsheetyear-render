@@ -129,6 +129,7 @@ public sealed partial class GameEngine
                     game = "count", sub = c.Sub, endsAt = c.EndsAt, answered = c.Guesses.Count,
                     flock = host ? new { startAt = c.StartAt, jumps = c.Jumps } : null,
                     actual = c.Sub == "reveal" ? c.Actual : (int?)null,
+                    tally = c.Sub == "reveal" ? c.Tally : null,
                     top10 = c.Sub == "reveal" ? c.Top10 : null,
                 };
             case RaceG r:
@@ -213,13 +214,14 @@ public sealed partial class GameEngine
             players = Players.Values.OrderBy(r => ranks[r.Tag.Id]).ThenBy(r => r.JoinedAt)
                 .Select(r => new { player = r.Tag, totalScore = r.TotalScore, rank = ranks[r.Tag.Id], online = online.Contains(r.Tag.Id) }).ToList(),
             herd = Herd,
+            herdPlayed = _herdPlayed.ToList(),
         };
     }
 
     // ═══════════════════════ persistence ═══════════════════════
     public SavedState Save() => new()
     {
-        Players = Players.Values.ToList(), Herd = Herd, Completed = _completed.ToList(),
+        Players = Players.Values.ToList(), Herd = Herd, HerdPlayed = _herdPlayed.ToList(), Completed = _completed.ToList(),
         Stages = _stages, Current = _current,
         RoomCode = RoomCode, Options = _options, TagSeq = _tagSeq, PrevRanks = _prevRanks,
         Phase = Phase.Kind is "playing" or "countdown" ? Phase.Rules(Phase.Game!) : Phase,
@@ -230,6 +232,7 @@ public sealed partial class GameEngine
         Players.Clear(); _byToken.Clear(); _byEmp.Clear();
         foreach (var r in s.Players) { Players[r.Tag.Id] = r; _byToken[r.Token] = r.Tag.Id; _byEmp[r.Tag.EmpNo] = r.Tag.Id; }
         if (s.Herd is { Count: > 0 }) Herd = s.Herd;
+        _herdPlayed = s.HerdPlayed.ToHashSet();
         // older saves had no lineup: the default lineup's ids equal the game ids they stored
         _stages = s.Stages?.Where(x => Games.IsValid(x.Game)).ToList() ?? [];
         if (_stages.Count == 0) _stages = Stage.Defaults();
