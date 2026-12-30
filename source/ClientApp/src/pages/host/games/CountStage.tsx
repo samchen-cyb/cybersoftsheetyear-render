@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useGame, useServerNow } from '../../../hooks/useGame';
 import { Sheep } from '../../../components/svg/Sheep';
 import { Fence } from '../../../components/svg/Props';
-import type { CountState, FlockTally } from '../../../services/IGameClient';
+import type { CountLevel, CountState, FlockTally } from '../../../services/IGameClient';
 import { TimerBar } from './common';
 import { RoundRows } from './common';
 
@@ -51,10 +51,10 @@ function Flock({ startAt, jumps }: NonNullable<CountState['flock']>) {
 }
 
 /** What each kind of sheep is worth; with counts, the breakdown of the answer. */
-function Legend({ tally }: { tally?: FlockTally }) {
+function Legend({ level, tally }: { level: CountLevel; tally?: FlockTally }) {
   const items = [
     { k: 'right', label: '向右', v: '+1', n: tally?.right }, { k: 'left', label: '向左', v: '−1', n: tally?.left }, { k: 'gold', label: '黃金羊', v: '+2', n: tally?.gold },
-  ];
+  ].filter(i => i.k !== 'gold' || level === 2);
   return (
     <div className={`flex gap-[1.6cqh] whitespace-nowrap ${tally ? 'flex-col' : ''}`} style={{ fontSize: 'var(--fs-host-meta)' }}>
       {items.map(i => (
@@ -77,7 +77,7 @@ export function CountStage({ state }: { state: CountState }) {
         <div className="flex flex-col items-center">
           <p style={{ fontSize: 'var(--fs-host-h2)' }}>正確答案</p>
           <p className="num-big text-gold" style={{ fontSize: '30cqh', animation: 'flip-digit 1s var(--ease-pop)' }}>{state.actual}</p>
-          <div className="mt-[2cqh]"><Legend tally={state.tally} /></div>
+          <div className="mt-[2cqh]"><Legend level={state.level} tally={state.tally} /></div>
         </div>
         <RoundRows rows={state.top10 ?? []} value={r => `猜 ${r.value}（${r.detail}）`} />
       </div>
@@ -87,7 +87,7 @@ export function CountStage({ state }: { state: CountState }) {
     <div className="relative h-full overflow-hidden">
       <div className="absolute inset-x-[3%] top-[2%] flex items-center justify-between" style={{ fontSize: 'var(--fs-host-h2)' }}>
         <span className="font-black">{state.sub === 'flock' ? '專心數，加加減減別算錯' : '總數是多少？在手機送出答案'}</span>
-        {state.sub === 'flock' && <Legend />}
+        {state.sub === 'flock' && <Legend level={state.level} />}
         {state.sub === 'answer' && <span className="num-tab">已作答 {answered}{online ? ` / ${online}` : ''}</span>}
       </div>
       {state.sub === 'answer' && state.endsAt && <div className="absolute inset-x-[3%] top-[14%]"><TimerBar endsAt={state.endsAt} total={10_000} /></div>}

@@ -11,8 +11,10 @@ public sealed partial class GameEngine
     public readonly object Gate = new();
 
     const long CountdownMs = 3200;
-    /// <summary>race in tap mode: two thumbs manage ~12–14 taps/s, so the anti-autoclicker cap sits above that</summary>
-    const double RaceTapRate = 16;
+    /// <summary>shakes to the finish line; phones report at most 5 a second, so the anti-cheat cap sits just above that</summary>
+    const int RaceGoal = 80;
+    const double RaceRate = 6;
+    const long RaceMs = 30_000;
     static readonly Dictionary<int, long> CrossMs = new() { [1] = 3400, [2] = 2500, [3] = 1800 };
     /// <summary>first jump: 0.55 × the slowest crossing (1870 ms) plus a beat, so no sheep appears mid-field</summary>
     const long FlockLeadMs = 2400;

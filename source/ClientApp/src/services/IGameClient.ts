@@ -1,7 +1,7 @@
 // Contract between the React front end and the game server (SignalR hub /gamehub).
 // The .NET server (Server/Game/Contracts.cs) mirrors these shapes with camelCase JSON.
 
-export type GameId = 'count' | 'herd' | 'flash' | 'race' | 'shear' | 'icecream' | 'circle';
+export type GameId = 'count' | 'herd' | 'race' | 'circle' | 'shear';
 export type Role = 'host' | 'player' | 'admin';
 export type ConnectionStatus = 'connecting' | 'online' | 'reconnecting' | 'offline';
 export type Unsubscribe = () => void;
@@ -10,11 +10,23 @@ export type Choice = 0 | 1 | 2 | 3;
 export type TapGame = 'race' | 'shear';
 
 /** Every game the engine knows, in the order of the default lineup. */
-export const GAME_ORDER: GameId[] = ['count', 'herd', 'icecream', 'flash', 'race', 'circle', 'shear'];
+export const GAME_ORDER: GameId[] = ['count', 'herd', 'race', 'circle', 'shear'];
 
 /** One entry in the evening's lineup. The same game may appear more than once. */
-export interface Stage { id: string; game: GameId; title?: string }
-export const stageName = (st: Stage) => st.title?.trim() || GAME_NAMES[st.game];
+export interface Stage {
+  id: string; game: GameId; title?: string;
+  /** 數羊 only: 1 = sheep running left and right, 2 = golden sheep too */
+  level?: CountLevel;
+}
+export type CountLevel = 1 | 2;
+export const levelOf = (st: Stage | null | undefined): CountLevel => st?.level ?? 2;
+/** What the audience sees: the custom title, else the stage's default name. */
+export const stageName = (st: Stage) => st.title?.trim() || defaultStageName(st);
+export const defaultStageName = (st: Pick<Stage, 'game' | 'level'>) =>
+  STAGE_NAMES[st.game] + (st.game === 'count' ? (st.level === 1 ? '（一）' : '（二）') : '');
+/** What the admin sees next to it: which game it is. */
+export const gameLabel = (st: Pick<Stage, 'game' | 'level'>) =>
+  GAME_NAMES[st.game] + (st.game === 'count' ? (st.level === 1 ? ' 關卡一' : ' 關卡二') : '');
 /** The stage the current phase belongs to, with its 1-based number in the lineup. */
 export function stageOf(s: Pick<Snapshot, 'stages' | 'current'> | null | undefined): { stage: Stage; no: number; name: string } | null {
   if (!s?.current) return null;
@@ -35,8 +47,7 @@ export interface RankRow {
   player: PlayerTag;
   value: number;
   detail?: string;
-  /** the player's work, for games that show it on the results screen:
-   *  circle = the stroke [x0, y0, x1, y1, …] on a 0–1000 grid; icecream = [flavour, x0, y0, z0, …] (see services/softServe) */
+  /** the player's circle, shown on the results screen: the stroke [x0, y0, x1, y1, …] on a 0–1000 grid */
   art?: number[];
 }
 
@@ -58,21 +69,16 @@ export interface FlockTally { right: number; left: number; gold: number }
 export interface RaceLane { player: PlayerTag; progress: number; finished: boolean }
 
 export type CountState = {
-  game: 'count'; sub: 'flock' | 'answer' | 'reveal'; endsAt?: number; answered: number;
+  game: 'count'; level: CountLevel; sub: 'flock' | 'answer' | 'reveal'; endsAt?: number; answered: number;
   flock?: { startAt: number; jumps: Jump[] }; // host only — players never receive the answer
   actual?: number; tally?: FlockTally; top10?: RankRow[];
 };
 export type RaceState = {
-  game: 'race'; sub: 'running'; endsAt: number; goal: number; mode: 'shake' | 'tap';
+  game: 'race'; sub: 'running'; endsAt: number; goal: number;
   lanes: RaceLane[]; finishers: number; participants: number;
 };
 export type ShearState = {
   game: 'shear'; sub: 'running'; endsAt: number; totalSnips: number; woolPerSheep: number; top10: RankRow[];
-};
-/** 擠冰淇淋: each player pipes ice creams (several per round); the best finished one counts.
- *  Live rows show a piece still being piped too (detail 擠製中); value is the height in cm. */
-export type IcecreamState = {
-  game: 'icecream'; sub: 'running'; endsAt: number; top10: RankRow[]; players: number; pouring: number; highest: number;
 };
 export type HerdState = {
   game: 'herd'; sub: 'question' | 'reveal'; index: number; total: number; endsAt?: number; timeLimit: number;
@@ -80,16 +86,11 @@ export type HerdState = {
   /** distribution[i] = how many picked option i; majority = the option(s) with the most votes */
   reveal?: { distribution: number[]; majority: number[]; top10: RankRow[] };
 };
-/** Flash sheep: wait (red, the server keeps the go time secret) → go (green) → between (round results). */
-export type FlashState = {
-  game: 'flash'; sub: 'wait' | 'go' | 'between'; round: number; total: number; endsAt?: number;
-  reacted: number; fouls: number; roundTop?: RankRow[]; top10: RankRow[];
-};
 export interface CircleBest { player: PlayerTag; score: number; points: number[] }
 export type CircleState = {
   game: 'circle'; sub: 'running'; endsAt: number; top10: RankRow[]; best: CircleBest[]; attempts: number;
 };
-export type GameState = CountState | HerdState | FlashState | RaceState | ShearState | IcecreamState | CircleState;
+export type GameState = CountState | HerdState | RaceState | ShearState | CircleState;
 
 export interface Snapshot {
   seq: number;
@@ -104,7 +105,7 @@ export interface Snapshot {
   current?: string;
   /** stage ids already played */
   completed: string[];
-  options: { raceMode: 'shake' | 'tap'; herdPerRound: number };
+  options: { herdPerRound: number };
   /** host only, lobby only: the 50 most recent arrivals for the sheep wall */
   lobby?: PlayerTag[];
 }
@@ -113,11 +114,7 @@ export type SelfGame =
   | { game: 'count'; submitted?: number; roundRank?: number; points?: number }
   | { game: 'race'; progress: number; rank?: number; points?: number }
   | { game: 'shear'; snips: number; rank?: number; points?: number }
-  /** piece: the number of the latest ice cream the server has; best/bestArt: the best finished one */
-  | { game: 'icecream'; piece: number; best?: number; bestArt?: number[]; rank?: number; points?: number }
   | { game: 'herd'; index: number; choice?: number; inHerd?: boolean; points?: number; herdTotal: number }
-  /** times[r]: 0 = no tap yet, -1 = false start, otherwise reaction time in ms. The existing avg field carries the fastest score in ms. */
-  | { game: 'flash'; round: number; times: number[]; avg?: number; rank?: number; points?: number }
   | { game: 'circle'; best?: number; last?: number; tries: number; rank?: number; points?: number };
 
 export interface PlayerSelf {
@@ -131,10 +128,8 @@ export interface PlayerSelf {
 // ───────── high-frequency patches ─────────
 export type LivePatch =
   | { game: 'count' | 'herd'; answered: number; online: number }
-  | { game: 'flash'; reacted: number; fouls: number }
   | { game: 'race'; lanes: RaceLane[]; finishers: number; participants: number }
   | { game: 'shear'; totalSnips: number; top10: RankRow[] }
-  | { game: 'icecream'; top10: RankRow[]; players: number; pouring: number; highest: number }
   | { game: 'circle'; top10: RankRow[]; best: CircleBest[]; attempts: number };
 
 // ───────── admin ─────────
@@ -149,8 +144,8 @@ export interface AdminState {
 }
 
 export type AdminCommand =
-  | { type: 'selectStage'; id: string; options?: { raceMode?: 'shake' | 'tap' } }
-  | { type: 'stageAdd'; game: GameId; title?: string; after?: string }
+  | { type: 'selectStage'; id: string }
+  | { type: 'stageAdd'; game: GameId; level?: CountLevel; title?: string; after?: string }
   | { type: 'stageUpdate'; id: string; title?: string }
   | { type: 'stageDelete'; id: string }
   | { type: 'stageReorder'; ids: string[] }
@@ -206,11 +201,6 @@ export interface IGameClient {
   /** Accumulates locally; a batcher flushes deltas every ~175 ms. */
   tap(game: TapGame, n?: number): void;
   answerHerd(index: number, choice: number): Promise<CommandResult>;
-  /** Flash: reaction time in ms for this round, or -1 for a tap before the light turned green. */
-  submitFlash(round: number, ms: number): Promise<CommandResult>;
-  /** Ice cream: the beads of piece `piece` from bead `from` on (see services/softServe), its flavour, and
-   *  status 0 still piping, 1 finished, 2 fell (doesn't count). A wrong `from` fails with 'resync:<n>'. */
-  submitIcecream(piece: number, from: number, beads: number[], flavor: number, status: 0 | 1 | 2): Promise<CommandResult>;
   /** Circle: one stroke resampled to 64 points, flattened [x0, y0, x1, y1, …] on a 0–1000 grid. */
   submitCircle(points: number[]): Promise<CommandResult>;
 
@@ -226,9 +216,7 @@ export const HubMethods = {
   Resume: 'Resume',
   SubmitCount: 'SubmitCount',
   AnswerHerd: 'AnswerHerd',
-  SubmitFlash: 'SubmitFlash',
   SendTaps: 'SendTaps',
-  SubmitIcecream: 'SubmitIcecream',
   SubmitCircle: 'SubmitCircle',
   AdminLogin: 'AdminLogin',
   AdminCommand: 'AdminCommand',
@@ -237,11 +225,18 @@ export const HubMethods = {
 export const GAME_NAMES: Record<GameId, string> = {
   count: '數羊大挑戰',
   herd: '羊群心理學',
-  flash: '閃電羊反應力',
   race: '羊羊得意賽跑',
   shear: '剪羊毛',
-  icecream: '擠冰淇淋大賽',
   circle: '一筆畫圓圈',
+};
+
+/** Default names on stage and phones; the admin can give any stage a title of its own. */
+const STAGE_NAMES: Record<GameId, string> = {
+  count: '夢境試煉：羊群召喚術',
+  herd: '高級心靈感應',
+  race: '咩力全開！魔法衝刺賽',
+  circle: '初級魔法陣召喚',
+  shear: '羊毛消失術！',
 };
 
 /** Is a practice run (or its results) on screen? */

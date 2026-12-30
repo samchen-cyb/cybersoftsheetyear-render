@@ -2,16 +2,12 @@ using System.Text.Json;
 
 namespace YearEndRanch.Game;
 
-// 羊群心理學（多數決）與閃電羊反應力（same rules as ClientApp/src/services/gameEngine.ts).
+// 羊群心理學（多數決） (same rules as ClientApp/src/services/gameEngine.ts).
 public sealed partial class GameEngine
 {
     const int HerdPts = 20;            // per question, for picking the majority
-    const long HerdMs = 10_000;
+    const long HerdMs = 8_000;
     const int HerdPerRoundMax = 20;
-    const int FlashRounds = 3, FlashTrialRounds = 2;
-    const long FlashGoMs = 2500, FlashBetweenMs = 3000;
-    const int FlashMinMs = 100, FlashMaxMs = 2500, FlashMissMs = 1000;
-
     public List<HerdQuestion> Herd = DefaultHerd.Create();
     HashSet<string> _herdPlayed = new(); // question ids asked in real rounds
 
@@ -24,17 +20,6 @@ public sealed partial class GameEngine
         public Dictionary<string, int> LastPts = new(); public int[] Dist = []; public int[] Majority = [];
         public Dictionary<string, (int Rank, int Pts)> Mine = new();
     }
-
-    sealed class FlashG
-    {
-        public string Sub = "wait"; public int Round = 1, Total = FlashRounds; public long GoAt, GoStart; public long? EndsAt;
-        /// <summary>per player, per round: 0 = no tap, -1 = false start, otherwise reaction ms</summary>
-        public Dictionary<string, int[]> Times = new();
-        public List<RankRow> RoundTop = new();
-        public Dictionary<string, (int Rank, int Pts)> Mine = new();
-    }
-
-    static long FlashWait() => 2000 + Random.Shared.Next(3001); // red for 2–5 s, never announced
 
     // ═══════════════════════ player input ═══════════════════════
     public CommandResult AnswerHerd(string connId, int index, int c)
@@ -49,20 +34,6 @@ public sealed partial class GameEngine
         return CommandResult.Success;
     }
 
-    /// <summary>The phone measures the reaction itself (green shown → finger down), so network lag doesn't count.</summary>
-    public CommandResult SubmitFlash(string connId, int round, int ms)
-    {
-        var id = PlayerOf(connId);
-        if (id == null) return CommandResult.Fail("請先進場");
-        if (_g is not FlashG g || Phase.Kind != "playing" || round != g.Round || g.Sub == "between") return CommandResult.Fail("這一輪已經結束了");
-        if (!g.Times.TryGetValue(id, out var t)) g.Times[id] = t = new int[g.Total];
-        if (t[round - 1] != 0) return CommandResult.Fail("這一輪已經按過了");
-        // a tap while the server still shows red, or one faster than humanly possible, is a false start
-        t[round - 1] = g.Sub == "wait" || ms < FlashMinMs ? -1 : Math.Min(ms, FlashMaxMs);
-        _dSelf.Add(id); _dLive = true;
-        return CommandResult.Success;
-    }
-
     // ═══════════════════════ lifecycle ═══════════════════════
     bool StartParty(string game, long now, bool trial)
     {
@@ -71,9 +42,6 @@ public sealed partial class GameEngine
             case "herd":
                 _g = new HerdG { Questions = trial ? DefaultHerd.Demo() : HerdPick() };
                 HerdNext();
-                return true;
-            case "flash":
-                _g = new FlashG { GoAt = now + FlashWait(), Total = trial ? FlashTrialRounds : FlashRounds };
                 return true;
         }
         return false;
@@ -86,24 +54,6 @@ public sealed partial class GameEngine
             case HerdG h:
                 if (h.Sub == "question" && (now >= h.EndsAt || (h.Answers.Count > 0 && h.Answers.Count >= online))) HerdReveal();
                 break;
-            case FlashG f:
-                if (f.Sub == "wait" && now >= f.GoAt)
-                {
-                    f.Sub = "go"; f.GoStart = now; f.EndsAt = now + FlashGoMs;
-                    _dSnap = _dSelfAll = _dLive = true;
-                }
-                else if (f.Sub == "go")
-                {
-                    var tapped = f.Times.Values.Count(t => t[f.Round - 1] != 0);
-                    if (now >= f.EndsAt || (tapped > 0 && tapped >= online)) FlashBetween(f, now);
-                }
-                else if (f.Sub == "between" && now >= f.EndsAt)
-                {
-                    if (f.Round >= f.Total) { EndGame(); return; }
-                    f.Round++; f.Sub = "wait"; f.GoAt = now + FlashWait(); f.EndsAt = null; f.RoundTop = new();
-                    _dSnap = _dSelfAll = _dLive = true;
-                }
-                break;
         }
     }
 
@@ -114,13 +64,6 @@ public sealed partial class GameEngine
             case HerdG h:
                 if (h.Sub == "question") HerdReveal();
                 return HerdTop(h);
-            case FlashG f:
-            {
-                if (f.Sub == "go") FlashBetween(f, Now);
-                var ids = FlashOrder(f);
-                Award(ids, ids, f.Mine);
-                return FlashTop(f);
-            }
         }
         return null;
     }
@@ -211,32 +154,6 @@ public sealed partial class GameEngine
         h.Totals.Where(kv => kv.Value > 0).OrderByDescending(kv => kv.Value).ThenBy(kv => h.TotalMs.GetValueOrDefault(kv.Key)).Select(kv => kv.Key),
         id => h.Totals[id], id => $"跟對 {h.Totals[id] / HerdPts} 題");
 
-    // ── flash
-    void FlashBetween(FlashG f, long now)
-    {
-        var r = f.Round - 1;
-        f.RoundTop = Rows(f.Times.Where(kv => kv.Value[r] > 0).OrderBy(kv => kv.Value[r]).Select(kv => kv.Key), id => f.Times[id][r]).Take(5).ToList();
-        f.Sub = "between"; f.EndsAt = now + FlashBetweenMs;
-        _dSnap = _dSelfAll = _dLive = true;
-    }
-
-    /// <summary>Count a tap immediately, but only charge a missed round once it closes.</summary>
-    static int FlashScore(FlashG f, int[] t)
-    {
-        var rounds = f.Sub == "between" || t[f.Round - 1] != 0 ? f.Round : f.Round - 1;
-        return t.Take(rounds).Min(v => v > 0 ? v : FlashMissMs);
-    }
-
-    static int FlashBest(int[] t) => t.Where(v => v > 0).DefaultIfEmpty(0).Min();
-
-    List<string> FlashOrder(FlashG f) =>
-        f.Times.Where(kv => kv.Value.Any(v => v != 0))
-            .OrderBy(kv => FlashScore(f, kv.Value)).ThenBy(kv => FlashBest(kv.Value) is var b && b > 0 ? b : int.MaxValue)
-            .Select(kv => kv.Key).ToList();
-
-    List<RankRow> FlashTop(FlashG f) => Rows(FlashOrder(f), id => FlashScore(f, f.Times[id]),
-        id => FlashBest(f.Times[id]) is var b && b > 0 ? $"最快 {b} ms" : "全部犯規");
-
     // ═══════════════════════ views ═══════════════════════
     object? GameStateParty(string view)
     {
@@ -253,16 +170,6 @@ public sealed partial class GameEngine
                     reveal = h.Sub == "reveal" ? new { distribution = h.Dist.ToArray(), majority = h.Majority, top10 = HerdTop(h) } : null,
                 };
             }
-            case FlashG f:
-            {
-                var r = f.Round - 1;
-                return new
-                {
-                    game = "flash", sub = f.Sub, round = f.Round, total = f.Total, endsAt = f.EndsAt, // GoAt is never sent
-                    reacted = f.Times.Values.Count(t => t[r] > 0), fouls = f.Times.Values.Count(t => t[r] < 0),
-                    roundTop = f.Sub == "between" ? f.RoundTop : null, top10 = FlashTop(f),
-                };
-            }
         }
         return null;
     }
@@ -270,7 +177,6 @@ public sealed partial class GameEngine
     object? LiveParty() => _g switch
     {
         HerdG h => new { game = "herd", answered = h.Answers.Count, online = OnlineIds().Count },
-        FlashG f => new { game = "flash", reacted = f.Times.Values.Count(t => t[f.Round - 1] > 0), fouls = f.Times.Values.Count(t => t[f.Round - 1] < 0) },
         _ => null,
     };
 
@@ -287,21 +193,6 @@ public sealed partial class GameEngine
                     inHerd = h.Sub == "reveal" && has ? h.Majority.Contains(a.C) : (bool?)null,
                     points = h.Sub == "reveal" ? h.LastPts.GetValueOrDefault(id) : (int?)null,
                     herdTotal = h.Totals.GetValueOrDefault(id),
-                };
-            }
-            case FlashG f:
-            {
-                var has = f.Mine.TryGetValue(id, out var m);
-                var t = f.Times.TryGetValue(id, out var tt) ? tt : new int[f.Total];
-                var played = t.Any(v => v != 0);
-                var idx = has ? -1 : played ? FlashOrder(f).IndexOf(id) : -1;
-                return new
-                {
-                    game = "flash", round = f.Round, times = t,
-                    // Keep the existing wire field for the fastest single time.
-                    avg = played ? FlashScore(f, t) : (int?)null,
-                    rank = has && m.Rank > 0 ? m.Rank : idx >= 0 ? idx + 1 : (int?)null,
-                    points = has ? m.Pts : (int?)null,
                 };
             }
         }

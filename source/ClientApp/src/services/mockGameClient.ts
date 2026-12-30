@@ -93,8 +93,6 @@ class Leader {
       case 'SubmitCount': return e.submitCount(from, Number(args[0]));
       case 'SendTaps': return e.sendTaps(from, args[0] as TapGame, Number(args[1]), Number(args[2]));
       case 'AnswerHerd': return e.answerHerd(from, Number(args[0]), Number(args[1]));
-      case 'SubmitFlash': return e.submitFlash(from, Number(args[0]), Number(args[1]));
-      case 'SubmitIcecream': return e.submitIcecream(from, Number(args[0]), Number(args[1]), args[2] as number[], Number(args[3]), Number(args[4]));
       case 'SubmitCircle': return e.submitCircle(from, args[0] as number[]);
       case 'AdminLogin': {
         const f = this.pinFails.get(from) ?? { n: 0, until: 0 };
@@ -246,8 +244,6 @@ export class MockGameClient implements IGameClient {
   submitCount(value: number) { return this.safe('SubmitCount', value); }
   tap(game: TapGame, n = 1) { this.batcher.add(game, n); }
   answerHerd(index: number, choice: number) { return this.safe('AnswerHerd', index, choice); }
-  submitFlash(round: number, ms: number) { return this.safe('SubmitFlash', round, ms); }
-  submitIcecream(piece: number, from: number, beads: number[], flavor: number, status: 0 | 1 | 2) { return this.safe('SubmitIcecream', piece, from, beads, flavor, status); }
   submitCircle(points: number[]) { return this.safe('SubmitCircle', points); }
   adminLogin(pin: string) { return this.call<AdminLoginResult>('AdminLogin', pin); }
   command(cmd: AdminCommand) { return this.safe('AdminCommand', cmd); }

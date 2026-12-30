@@ -1,4 +1,4 @@
-// Phone pads for the newer games: circle drawing (the soft-serve pad is in IcecreamPad.tsx).
+// Phone pad for 一筆畫圓圈.
 import { useEffect, useRef, useState } from 'react';
 import { useGame, useRemaining } from '../../hooks/useGame';
 import { PaperCard } from '../../components/ui';

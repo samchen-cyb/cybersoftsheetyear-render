@@ -13,10 +13,8 @@ import { CountdownView, LeaderboardView, RoundResultView, RulesView } from './Tr
 import { CountStage } from './games/CountStage';
 import { RaceStage } from './games/RaceStage';
 import { ShearStage } from './games/ShearStage';
-import { IcecreamStage } from './games/IcecreamStage';
 import { CircleStage } from './games/CircleStage';
 import { HerdStage } from './games/HerdStage';
-import { FlashStage } from './games/FlashStage';
 
 /**
  * Stage view. The forest-green stage fills the whole screen at any aspect ratio; the content box is
@@ -171,10 +169,8 @@ function Stage() {
         : g.game === 'count' ? <CountStage state={g} />
         : g.game === 'race' ? <RaceStage state={g} />
         : g.game === 'shear' ? <ShearStage state={g} />
-        : g.game === 'icecream' ? <IcecreamStage state={g} />
         : g.game === 'circle' ? <CircleStage state={g} />
-        : g.game === 'herd' ? <HerdStage state={g} />
-        : <FlashStage state={g} />;
+        : <HerdStage state={g} />;
       break;
     }
   }

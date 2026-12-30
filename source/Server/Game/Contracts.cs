@@ -5,7 +5,7 @@ namespace YearEndRanch.Game;
 public static class Games
 {
     /// <summary>Every game the engine knows, in the order of the default lineup.</summary>
-    public static readonly string[] Order = ["count", "herd", "icecream", "flash", "race", "circle", "shear"];
+    public static readonly string[] Order = ["count", "herd", "race", "circle", "shear"];
     public static bool IsValid(string? g) => g != null && Array.IndexOf(Order, g) >= 0;
 }
 
@@ -15,13 +15,35 @@ public sealed class Stage
     public string Id { get; set; } = "";
     public string Game { get; set; } = "";
     public string? Title { get; set; }
+    /// <summary>數羊 only: 1 = sheep running left and right, 2 = golden sheep too</summary>
+    public int? Level { get; set; }
 
-    public static List<Stage> Defaults() => Games.Order.Select(g => new Stage { Id = g, Game = g }).ToList();
+    /// <summary>Each game once, 數羊 as two levels.</summary>
+    public static List<Stage> Defaults() => Games.Order.SelectMany(g => g == "count"
+        ? new[] { new Stage { Id = "count", Game = g, Level = 1 }, new Stage { Id = "count2", Game = g, Level = 2 } }
+        : [new Stage { Id = g, Game = g }]).ToList();
+
+    /// <summary>
+    /// Saves from before 數羊 had levels: a single 數羊 stage becomes level 1 followed by a new level 2;
+    /// with several, the first is level 1 and the others level 2.
+    /// </summary>
+    public static List<Stage> AddLevels(List<Stage> stages)
+    {
+        var old = stages.Where(x => x.Game == "count" && x.Level == null).ToList();
+        if (old.Count == 0) return stages;
+        var title = old[0].Title == "夢境試煉：羊群召喚術" ? null : old[0].Title; // now the default name, with its level
+        for (var i = 0; i < old.Count; i++) old[i].Level = i == 0 ? 1 : 2;
+        if (old.Count > 1 || stages.Any(x => x.Id == "count2")) return stages;
+        string? Suffix(string s) => title == null ? null : title[..Math.Min(title.Length, 17)] + s;
+        old[0].Title = Suffix("（一）");
+        stages.Insert(stages.IndexOf(old[0]) + 1, new Stage { Id = "count2", Game = "count", Level = 2, Title = Suffix("（二）") });
+        return stages;
+    }
 }
 
 public sealed record PlayerTag(string Id, string Nickname, string EmpNo, int TagNo, int TagColor);
 
-/// <summary>Art: the player's work for games that show it on the results screen (circle stroke, ice-cream tower).</summary>
+/// <summary>Art: the player's circle stroke, shown on the results screen.</summary>
 public sealed record RankRow(int Rank, PlayerTag Player, double Value, string? Detail = null, int[]? Art = null);
 
 /// <summary>羊群心理學題目：2～4 個選項，沒有標準答案，多數決。</summary>
@@ -34,7 +56,6 @@ public sealed class HerdQuestion
 
 public sealed class GameOptions
 {
-    public string RaceMode { get; set; } = "tap"; // tap | shake
     /// <summary>羊群心理學一局出幾題</summary>
     public int HerdPerRound { get; set; } = 8;
 }

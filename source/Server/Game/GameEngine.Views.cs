@@ -126,14 +126,14 @@ public sealed partial class GameEngine
             case CountG c:
                 return new
                 {
-                    game = "count", sub = c.Sub, endsAt = c.EndsAt, answered = c.Guesses.Count,
+                    game = "count", level = c.Level, sub = c.Sub, endsAt = c.EndsAt, answered = c.Guesses.Count,
                     flock = host ? new { startAt = c.StartAt, jumps = c.Jumps } : null,
                     actual = c.Sub == "reveal" ? c.Actual : (int?)null,
                     tally = c.Sub == "reveal" ? c.Tally : null,
                     top10 = c.Sub == "reveal" ? c.Top10 : null,
                 };
             case RaceG r:
-                return new { game = "race", sub = "running", endsAt = r.EndsAt, goal = r.Goal, mode = r.Mode, lanes = RaceLanes(r),
+                return new { game = "race", sub = "running", endsAt = r.EndsAt, goal = r.Goal, lanes = RaceLanes(r),
                     finishers = r.Order.Count, participants = r.Counts.Count(kv => kv.Value > 0) };
             case ShearG s:
                 return new { game = "shear", sub = "running", endsAt = s.EndsAt, totalSnips = s.Total, woolPerSheep = s.WoolPerSheep, top10 = ShearTop(s) };
@@ -234,7 +234,7 @@ public sealed partial class GameEngine
         if (s.Herd is { Count: > 0 }) Herd = s.Herd;
         _herdPlayed = s.HerdPlayed.ToHashSet();
         // older saves had no lineup: the default lineup's ids equal the game ids they stored
-        _stages = s.Stages?.Where(x => Games.IsValid(x.Game)).ToList() ?? [];
+        _stages = Stage.AddLevels(s.Stages?.Where(x => Games.IsValid(x.Game)).ToList() ?? []);
         if (_stages.Count == 0) _stages = Stage.Defaults();
         _completed = s.Completed.Intersect(_stages.Select(x => x.Id)).ToHashSet();
         _current = s.Current != null && _stages.Any(x => x.Id == s.Current) ? s.Current : null;

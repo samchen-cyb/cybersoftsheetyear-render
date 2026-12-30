@@ -47,48 +47,6 @@ function track(promise) {
 // ───────────────────────────── game helpers ─────────────────────────────
 const rand = (a, b) => a + Math.random() * (b - a);
 const pick = n => Math.floor(Math.random() * n);
-const gauss = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
-
-/** Same rule as iceStands() in IGameClient.ts (soft-serve swirl, rings as [c0, w0, c1, w1, …]). */
-function swirlStands(r) {
-  const n = r.length / 2, sw = new Array(n + 1).fill(0), swc = new Array(n + 1).fill(0);
-  for (let i = n - 1; i >= 0; i--) { sw[i] = sw[i + 1] + r[2 * i + 1]; swc[i] = swc[i + 1] + r[2 * i + 1] * r[2 * i]; }
-  for (let k = -1; k < n - 1; k++) {
-    const com = swc[k + 1] / sw[k + 1], c = k < 0 ? 0 : r[2 * k], half = k < 0 ? 62 : r[2 * k + 1] / 2;
-    if (Math.abs(com - c) > half) return false;
-    if (k >= 0 && (n - 1 - k) * 18 > 4 * r[2 * k + 1]) return false;
-  }
-  return true;
-}
-
-/** Same as botNextRing() in ClientApp/src/services/swirlBot.ts. */
-function nextRing(rings, skill) {
-  const n = rings.length / 2;
-  const supC = n ? rings[2 * n - 2] : 0, supHalf = n ? rings[2 * n - 1] / 2 : 62, prevW = n ? rings[2 * n - 1] : 0;
-  const wantW = n === 0 ? 120 + Math.random() * 40 : prevW - (2 + Math.random() * 7) * (1.4 - skill) * 1.6;
-  const w = Math.round(Math.max(22, Math.min(wantW, 2 * supHalf + 44)));
-  const c = Math.round(Math.max(supC - supHalf, Math.min(supC + supHalf, supC + gauss() * (1.3 - skill) * 14)));
-  const next = [...rings, c, w];
-  const ms = (Math.max(0.8 * (w - 22), 26.4) / 70) * 1000 * (1.15 + Math.random() * 0.4);
-  return swirlStands(next) ? { rings: next, ms, fallen: false } : { rings, ms, fallen: true };
-}
-
-/**
- * Beads (× 1000, [x, y, z, …]) of a soft-serve piped for t seconds: a spiral narrowing as it climbs,
- * no faster than the real machine (one bead every 45 ms, about 1 cm a second).
- */
-function spiralBeads(from, upto, skill, seed) {
-  const out = [];
-  // fills the cone first, then a wide base that narrows towards a curl on top (cone wall: r = 1 + y / 2.35)
-  const climb = 0.075 + skill * 0.03;
-  for (let i = from; i < upto; i++) {
-    const t = i * 0.045, y = -0.45 + t * climb;
-    const r = Math.min(0.82 * (1 + Math.min(0, y) / 2.35), Math.max(0.06, 0.8 - Math.max(0, y) * 0.24 - t * 0.004 * (1 - skill)));
-    const a = t * 2.6 + seed;
-    out.push(Math.round(r * Math.cos(a) * 1000), Math.round(y * 1000), Math.round(r * Math.sin(a) * 1000));
-  }
-  return out;
-}
 
 function circlePoints(skill) {
   const wob = (1.15 - skill) * 60, sq = 1 + (Math.random() - 0.5) * 0.5 * (1.2 - skill), pts = [];
@@ -180,18 +138,11 @@ class Bot {
       case 'herd':
         if (g.sub === 'question' && g.question) {
           const n = g.question.options.length, fav = (g.index * 7 + 1) % n;
-          once('h' + g.index, rand(900, 7000), () => this.invoke('AnswerHerd', g.index, Math.random() < 0.45 + 0.2 * this.skill ? fav : pick(n)));
-        }
-        break;
-      case 'flash':
-        if (g.sub === 'wait' && Math.random() < 0.0015) once('f' + g.round, 0, () => this.invoke('SubmitFlash', g.round, -1)); // a jumpy one
-        if (g.sub === 'go') {
-          const ms = Math.round(190 + (1.1 - this.skill) * 320 + rand(0, 140));
-          once('f' + g.round, ms, () => this.invoke('SubmitFlash', g.round, ms));
+          once('h' + g.index, rand(900, 6500), () => this.invoke('AnswerHerd', g.index, Math.random() < 0.45 + 0.2 * this.skill ? fav : pick(n)));
         }
         break;
       case 'race': case 'shear': {
-        const rate = (g.game === 'race' ? 5.2 : 8.5) * this.skill;
+        const rate = (g.game === 'race' ? 4.4 : 8.5) * this.skill;
         this.acc += rate * 0.1 * rand(0.6, 1.4);
         if (now - this.lastSend >= 175 && this.acc >= 1) {
           const d = Math.floor(this.acc);
@@ -200,48 +151,6 @@ class Bot {
         }
         break;
       }
-      case 'icecream':
-        if (g.swirl) {
-          // soft-serve swirl: pipe a ring at a time until it falls or time runs out
-          if (this.mem.get('fallen') || now + this.offset >= g.endsAt) break;
-          once('sw' + (this.mem.get('swN') ?? 0), this.mem.get('swWait') ?? rand(1500, 4000), () => {
-            const rings = this.mem.get('rings') ?? [];
-            const r = nextRing(rings, this.skill);
-            this.mem.set('swN', (this.mem.get('swN') ?? 0) + 1);
-            this.mem.set('swWait', r.ms);
-            if (r.fallen) this.mem.set('fallen', true); else this.mem.set('rings', r.rings);
-            this.invoke('SubmitIcecream', r.rings, r.fallen);
-          });
-        } else if (typeof g.target === 'number') {
-          // older build: squeeze to the target line and hand it in
-          once('ice', rand(3000, 15000), () => this.invoke('SubmitIcecream', Math.max(5, g.target + (Math.random() - 0.45) * 30 * (1.2 - this.skill)), true));
-        } else {
-          // 3D soft-serve: one piece at a time, beads sent about once a second, then finish (or fall)
-          let p = this.mem.get('piece');
-          const left = g.endsAt - (now + this.offset);
-          if (!p || (p.over && now - p.over > 2500 && left > 15_000)) {
-            if (left < 3000) break;
-            if (!p && !this.mem.has('iceAt')) this.mem.set('iceAt', now + rand(500, 3000));
-            if (!p && now < this.mem.get('iceAt')) break;
-            p = { no: (p?.no ?? 0) + 1, start: now, sent: 0, last: 0, stop: now + rand(12, 40) * 1000, fall: Math.random() < 0.15, seed: rand(0, 6), flavor: pick(3), over: 0 };
-            this.mem.set('piece', p);
-          }
-          if (p.over || p.busy || now - p.last < 1000) break;
-          const due = Math.min(1000, Math.floor((now - p.start) / 45));
-          const end = now >= p.stop || left < 400;
-          const status = end ? (p.fall ? 2 : 1) : 0;
-          const from = p.sent;
-          p.last = now; p.busy = true;
-          // only move on once the server took the beads; a slow or rejected batch is sent again next second
-          void this.invoke('SubmitIcecream', p.no, from, spiralBeads(from, due, this.skill, p.seed), p.flavor, status).then(r => {
-            p.busy = false;
-            if (r?.ok) { p.sent = due; if (status) p.over = Date.now(); return; }
-            const m = /^resync:(\d+)$/.exec(r?.error ?? '');
-            if (m) p.sent = Number(m[1]);
-            else if (r?.error === '這一份已經結束了' || r?.error === '現在不能擠冰淇淋') p.over = Date.now();
-          });
-        }
-        break;
       case 'circle': {
         const tries = this.mem.get('tries') ?? 0;
         if (tries < 4) once('c' + tries, rand(2500, 8000), () => { this.mem.set('tries', tries + 1); this.invoke('SubmitCircle', circlePoints(this.skill)); });

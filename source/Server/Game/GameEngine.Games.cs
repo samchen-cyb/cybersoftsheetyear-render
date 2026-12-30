@@ -7,7 +7,7 @@ public sealed partial class GameEngine
     // ── per-game state ──
     sealed class CountG
     {
-        public string Sub = "flock"; public long? EndsAt; public int Actual; public object? Tally; public List<object> Jumps = new(); public long StartAt;
+        public int Level = 2; public string Sub = "flock"; public long? EndsAt; public int Actual; public object? Tally; public List<object> Jumps = new(); public long StartAt;
         public Dictionary<string, (int V, long At)> Guesses = new(); public List<RankRow> Top10 = new();
         public Dictionary<string, (int Rank, int Pts)> Mine = new();
     }
@@ -20,13 +20,13 @@ public sealed partial class GameEngine
         public Dictionary<string, int> Raw = new();
         public Dictionary<string, (int Rank, int Pts)> Mine = new();
     }
-    sealed class RaceG : TapG { public override string Game => "race"; public string Mode = "tap"; public int Goal; public List<string> Order = new(); }
+    sealed class RaceG : TapG { public override string Game => "race"; public int Goal; public List<string> Order = new(); }
     sealed class ShearG : TapG { public override string Game => "shear"; public int Total; public int WoolPerSheep; }
 
     static string? GameOf(object? g) => g switch
     {
         CountG => "count", RaceG => "race", ShearG => "shear",
-        IceG => "icecream", CircleG => "circle", HerdG => "herd", FlashG => "flash", _ => null
+        CircleG => "circle", HerdG => "herd", _ => null
     };
 
     // ═══════════════════════ commands ═══════════════════════
@@ -42,10 +42,6 @@ public sealed partial class GameEngine
                 var st = _stages.FirstOrDefault(x => x.Id == Str(cmd, "id"));
                 if (st == null) return CommandResult.Fail("找不到這個關卡，請重新整理");
                 if (busy) return CommandResult.Fail("目前關卡還在進行，請先結束或跳過");
-                if (cmd.TryGetProperty("options", out var o) && o.ValueKind == JsonValueKind.Object)
-                {
-                    var rm = Str(o, "raceMode"); if (rm is "tap" or "shake") _options.RaceMode = rm;
-                }
                 return EnterStage(st);
             }
             case "stageAdd":
@@ -53,7 +49,8 @@ public sealed partial class GameEngine
                 var game = Str(cmd, "game");
                 if (!Games.IsValid(game)) return CommandResult.Fail("未知的遊戲");
                 if (_stages.Count >= 30) return CommandResult.Fail("最多 30 關");
-                var st = new Stage { Id = game + "-" + Rid(5), Game = game!, Title = CleanTitle(Str(cmd, "title")) };
+                var st = new Stage { Id = game + "-" + Rid(5), Game = game!, Title = CleanTitle(Str(cmd, "title")),
+                    Level = game != "count" ? null : cmd.TryGetProperty("level", out var lv) && lv.ValueKind == JsonValueKind.Number && lv.TryGetInt32(out var n) && n == 1 ? 1 : 2 };
                 var at = _stages.FindIndex(x => x.Id == Str(cmd, "after"));
                 _stages.Insert(at < 0 ? _stages.Count : at + 1, st);
                 return StagesChanged();
@@ -216,16 +213,11 @@ public sealed partial class GameEngine
         switch (game)
         {
             case "count":
-            {
-                _g = MakeFlock(trial, now);
+                _g = MakeFlock(trial, now, _stages.FirstOrDefault(x => x.Id == _current)?.Level ?? 2);
                 break;
-            }
             case "race":
-            {
-                var shake = _options.RaceMode == "shake";
-                _g = new RaceG { Mode = _options.RaceMode, Goal = shake ? 80 : 120, Rate = shake ? 6 : RaceTapRate, StartAt = now, EndsAt = now + 45_000 };
+                _g = new RaceG { Goal = RaceGoal, Rate = RaceRate, StartAt = now, EndsAt = now + RaceMs };
                 break;
-            }
             case "shear":
                 _g = new ShearG { StartAt = now, EndsAt = now + 20_000, Rate = 15, WoolPerSheep = Math.Max(60, online.Count * 16) };
                 break;
@@ -317,13 +309,13 @@ public sealed partial class GameEngine
     }
 
     // ── count
-    /// <summary>One 數羊 round: sheep running right (+1), left (-1) and golden ones (+2) over about 18 s. The running total never drops below 0.</summary>
-    static CountG MakeFlock(bool trial, long now)
+    /// <summary>One 數羊 round: sheep running right (+1), left (-1) and (level 2 only) golden ones (+2) over about 18 s. The running total never drops below 0.</summary>
+    static CountG MakeFlock(bool trial, long now, int level)
     {
         var rnd = Random.Shared;
         var n = trial ? 10 + rnd.Next(3) : 28 + rnd.Next(7); // practice: a short flock
         var left = trial ? 2 + rnd.Next(2) : 6 + rnd.Next(4);
-        var gold = trial ? 1 + rnd.Next(2) : 3 + rnd.Next(3);
+        var gold = level == 1 ? 0 : trial ? 1 + rnd.Next(2) : 3 + rnd.Next(3);
         var vals = Enumerable.Range(0, n).Select(i => i < left ? -1 : i < left + gold ? 2 : 1).ToArray();
         rnd.Shuffle(vals);
         for (int i = 0, sum = 0; i < n; sum += vals[i++])
@@ -345,7 +337,7 @@ public sealed partial class GameEngine
         }
         // 0.6 × the crossing time after its jump a sheep has left the screen
         var end = (long)jumps.Max(j => j.T + 0.6 * CrossMs[j.Speed]);
-        return new CountG { Sub = "flock", EndsAt = now + end + 400, StartAt = now, Actual = vals.Sum(),
+        return new CountG { Level = level, Sub = "flock", EndsAt = now + end + 400, StartAt = now, Actual = vals.Sum(),
             Tally = new { right = n - left - gold, left, gold },
             Jumps = jumps.Select(j => (object)new { t = j.T, speed = j.Speed, lane = j.Lane, v = j.V }).ToList() };
     }

@@ -1,25 +1,22 @@
-import type { GameId } from '../services/IGameClient';
+import type { CountLevel, GameId } from '../services/IGameClient';
+
+interface Rule { host: string[]; phone: string; scoring: string }
 
 /** Rules shown on the host rules card (long) and on phones (short). */
-export const RULES: Record<GameId, { host: string[]; phone: string; scoring: string }> = {
+const RULES: Record<GameId, Rule> = {
   count: {
     host: ['羊群會從兩邊用不同速度跳過中間的木柵欄', '往右跑的羊 +1，往左跑的羊 −1，黃金羊 +2', '用手機的按鍵邊看邊加減，羊跑完後 10 秒內送出總數', '最接近正確答案的前 10 名得分'],
     phone: '看大螢幕：往右 +1、往左 −1、黃金羊 +2，數完送出總數。',
     scoring: '最接近的前 10 名得分',
   },
   herd: {
-    host: ['每題沒有標準答案，選你覺得「最多人會選」的那一個', '選到全場最多人選的答案，跟對羊群就得分', '每題 10 秒，兩個答案一樣多人選時都算多數'],
+    host: ['每題沒有標準答案，選你覺得「最多人會選」的那一個', '選到全場最多人選的答案，跟對羊群就得分', '每題 8 秒，兩個答案一樣多人選時都算多數'],
     phone: '別選你自己最愛的，選你覺得全場最多人會選的那一個！',
     scoring: '每跟對羊群一題得 20 分',
   },
-  flash: {
-    host: ['手機先變紅色，手指準備好但不要按', '隨機幾秒後變綠色，看到綠色馬上按', '搶按或該輪結束時沒按，都算 1 秒', '共 3 輪，只取最快的 1 次'],
-    phone: '紅色不要按！變綠色的瞬間馬上按。共 3 輪，只取最快的 1 次。',
-    scoring: '反應最快的前 10 名得分',
-  },
   race: {
-    host: ['搖手機或狂點加速鍵，讓你的羊往前衝', '最先衝過終點彩帶的前 10 名得分', '限時 45 秒'],
-    phone: '開始後用力搖手機（或狂點加速鍵），讓你的羊衝向終點。',
+    host: ['用力搖手機，讓你的羊往前衝', '最先衝過終點彩帶的前 10 名得分', '限時 30 秒', '先在手機上按「允許偵測搖晃」'],
+    phone: '先按下面的按鈕允許偵測搖晃，開始後用力搖手機，讓你的羊衝向終點。',
     scoring: '前 10 名抵達者得分',
   },
   shear: {
@@ -27,14 +24,18 @@ export const RULES: Record<GameId, { host: string[]; phone: string; scoring: str
     phone: '開始後狂點大剪刀，20 秒內剪最多撮的前 10 名得分。',
     scoring: '剪最多的前 10 名得分',
   },
-  icecream: {
-    host: ['按住手機下方圓點，霜淇淋機就開始擠，放開就完成這一份', '繞圈移動甜筒：先繞大圈打底，再慢慢往中心收', '擠成一根細柱會塌、擠出蛋筒會溢出、太歪會滑掉——倒了那份不算', '60 秒內可以做好幾份，最高的一份算成績'],
-    phone: '按住圓點繞圈擠，放開完成。倒了那份不算，時間內可以再做一份，取最高。',
-    scoring: '沒倒的最高一份，前 10 名得分',
-  },
   circle: {
     host: ['在手機畫面上一筆畫出一個圓', '系統依圓的平滑度、是否畫滿一圈打分數（滿分 100）', '30 秒內可以重畫，取最高分'],
     phone: '手指不離開螢幕，一筆畫出最圓的圓。可以重畫，取最高分。',
     scoring: '最圓的前 10 名得分',
   },
 };
+
+/** 數羊 關卡一: no golden sheep yet */
+const COUNT_ONE: Rule = {
+  host: ['羊群會從兩邊用不同速度跳過中間的木柵欄', '往右跑的羊 +1，往左跑的羊 −1', '用手機的按鍵邊看邊加減，羊跑完後 10 秒內送出總數', '最接近正確答案的前 10 名得分'],
+  phone: '看大螢幕：往右 +1、往左 −1，數完送出總數。',
+  scoring: '最接近的前 10 名得分',
+};
+
+export const rulesOf = (game: GameId, level: CountLevel): Rule => (game === 'count' && level === 1 ? COUNT_ONE : RULES[game]);

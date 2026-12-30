@@ -6,8 +6,8 @@ import { EarTag, QuizShape } from '../../components/svg/Props';
 import { adminPin } from '../../lib/storage';
 import { DEFAULT_HERD } from '../../services/defaultHerd';
 import {
-  CONFIRM_TOKEN, GAME_NAMES, GAME_ORDER, isTrial, stageName, stageOf,
-  type AdminCommand, type Choice, type GameId, type HerdQuestion, type Snapshot, type Stage,
+  CONFIRM_TOKEN, GAME_NAMES, defaultStageName, gameLabel, GAME_ORDER, isTrial, stageName, stageOf,
+  type AdminCommand, type Choice, type HerdQuestion, type Snapshot, type Stage,
 } from '../../services/IGameClient';
 
 export default function AdminPage() {
@@ -100,7 +100,6 @@ function nextAction(s: Snapshot): { label: string; disabled?: boolean } {
       if (!g) return { label: '…', disabled: true };
       if (g.game === 'count') return { label: g.sub === 'flock' ? '跳到作答' : g.sub === 'answer' ? '公布答案' : '顯示本局 Top 10' };
       if (g.game === 'herd') return { label: g.sub === 'question' ? '公布結果' : g.index + 1 < g.total ? `下一題（${g.index + 2}/${g.total}）` : '顯示本局 Top 10' };
-      if (g.game === 'flash') return { label: `提前結束（目前第 ${g.round}/${g.total} 輪），顯示 Top 10` };
       return { label: '結束本局，顯示 Top 10' };
   }
 }
@@ -232,7 +231,6 @@ function LiveDesk({ snapshot, run }: { snapshot: Snapshot; run: Run }) {
 }
 
 function GameList({ snapshot, run }: { snapshot: Snapshot; run: Run }) {
-  const [raceMode, setRaceMode] = useState(snapshot.options.raceMode);
   const p = snapshot.phase;
   const busy = p.kind === 'playing' || p.kind === 'countdown';
   return (
@@ -245,24 +243,13 @@ function GameList({ snapshot, run }: { snapshot: Snapshot; run: Run }) {
           <div key={stg.id} className="rounded-[10px] border-2 p-2" style={{ borderColor: isCur ? 'var(--foil)' : 'var(--line)', background: isCur ? 'rgba(212,175,55,.14)' : 'transparent' }}>
             <div className="flex items-center gap-2">
               <span className="num-tab w-6 text-center font-black" style={{ color: isCur ? 'var(--foil)' : undefined }}>{i + 1}</span>
-              <span className="min-w-0 flex-1 truncate font-black">{stageName(stg)}</span>
+              <span className="min-w-0 flex-1 font-black leading-tight">{stageName(stg)}</span>
               <span className="text-sm text-on-soft">{isCur ? '目前' : done ? '完成' : ''}</span>
               <ToyButton className="px-3 text-sm" disabled={busy}
-                onClick={() => void run({ type: 'selectStage', id: stg.id, options: { raceMode } }, `已選 ${stageName(stg)}`)}>
+                onClick={() => void run({ type: 'selectStage', id: stg.id }, `已選 ${stageName(stg)}`)}>
                 選擇
               </ToyButton>
             </div>
-            {stg.game === 'race' && (
-              <div className="mt-2 flex gap-2 pl-8 text-sm">
-                {(['tap', 'shake'] as const).map(m => (
-                  <button key={m} type="button" onClick={() => setRaceMode(m)} className="min-h-11 whitespace-nowrap rounded-full border-2 px-4 font-black"
-                    title={m === 'shake' ? '手機需以 HTTPS 開啟才能偵測搖晃，否則自動改成狂點' : undefined}
-                    style={{ borderColor: raceMode === m ? 'var(--foil)' : 'var(--line)', background: raceMode === m ? 'var(--c-gold)' : 'transparent', color: raceMode === m ? '#18181B' : undefined }}>
-                    {m === 'tap' ? '狂點' : '搖手機'}
-                  </button>
-                ))}
-              </div>
-            )}
           </div>
         );
       })}
@@ -271,11 +258,16 @@ function GameList({ snapshot, run }: { snapshot: Snapshot; run: Run }) {
 }
 
 // ───────────────────────────── lineup editor ─────────────────────────────
+/** what 新增關卡 offers: every game, 數羊 once per level */
+const ADDABLE = GAME_ORDER.flatMap((game): Pick<Stage, 'game' | 'level'>[] => (game === 'count' ? [{ game, level: 1 }, { game, level: 2 }] : [{ game }]));
+
 function StageEditor({ snapshot, run }: { snapshot: Snapshot; run: Run }) {
   const stages = snapshot.stages;
   const k = snapshot.phase.kind;
   const lockedId = snapshot.current && (k === 'rules' || k === 'countdown' || k === 'playing' || k === 'roundResult') ? snapshot.current : null;
-  const [game, setGame] = useState<GameId>('count');
+  const [pick, setPick] = useState(0);
+  const { game, level } = ADDABLE[pick];
+  const fallback = defaultStageName({ game, level });
   const [title, setTitle] = useState('');
   const move = (i: number, d: -1 | 1) => {
     const ids = stages.map(x => x.id);
@@ -300,15 +292,15 @@ function StageEditor({ snapshot, run }: { snapshot: Snapshot; run: Run }) {
       <PaperCard className="flex h-fit flex-col gap-3 p-5">
         <h2 className="font-black">新增關卡</h2>
         <label className="flex flex-col gap-1">遊戲
-          <select value={game} onChange={e => setGame(e.target.value as GameId)} className="px-3 text-lg">
-            {GAME_ORDER.map(g => <option key={g} value={g}>{GAME_NAMES[g]}</option>)}
+          <select value={pick} onChange={e => setPick(Number(e.target.value))} className="px-3 text-lg">
+            {ADDABLE.map((a, i) => <option key={i} value={i}>{gameLabel(a)}</option>)}
           </select>
         </label>
         <label className="flex flex-col gap-1">顯示名稱（選填，例如「數羊挑戰賽」）
-          <input value={title} maxLength={20} onChange={e => setTitle(e.target.value)} placeholder={GAME_NAMES[game]} className="px-3 text-lg" />
+          <input value={title} maxLength={20} onChange={e => setTitle(e.target.value)} placeholder={fallback} className="px-3 text-lg" />
         </label>
         <ToyButton tone="gold" className="flex items-center justify-center gap-2 font-black" disabled={stages.length >= 30}
-          onClick={async () => { if (await run({ type: 'stageAdd', game, title: title.trim() || undefined }, `已加入 ${title.trim() || GAME_NAMES[game]}`)) setTitle(''); }}>
+          onClick={async () => { if (await run({ type: 'stageAdd', game, level, title: title.trim() || undefined }, `已加入 ${title.trim() || fallback}`)) setTitle(''); }}>
           <Plus className="size-5" strokeWidth={3} />加到最後
         </ToyButton>
         <p className="text-sm text-on-soft">分數照常累計。每一關「羊群心理學」都使用同一份題庫。</p>
@@ -328,8 +320,8 @@ function StageRow({ stage, no, done, current, locked, canUp, canDown, onUp, onDo
   return (
     <li className="flex flex-wrap items-center gap-2 rounded-[10px] border-2 p-2" style={{ borderColor: current ? 'var(--foil)' : 'var(--line)', background: current ? 'rgba(212,175,55,.14)' : 'transparent' }}>
       <span className="num-tab w-8 text-center text-xl font-black">{no}</span>
-      <span className="w-36 shrink-0 font-black">{GAME_NAMES[stage.game]}</span>
-      <input value={title} maxLength={20} placeholder="（使用遊戲名稱）" aria-label={`第 ${no} 關顯示名稱`}
+      <span className="w-36 shrink-0 font-black">{gameLabel(stage)}</span>
+      <input value={title} maxLength={20} placeholder={defaultStageName(stage)} aria-label={`第 ${no} 關顯示名稱`}
         onChange={e => setTitle(e.target.value)} onBlur={save} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
         className="min-w-40 flex-1 px-3" />
       <span className="w-14 text-center text-sm text-on-soft">{locked ? '進行中' : current ? '目前' : done ? '完成' : ''}</span>
@@ -352,16 +344,10 @@ function LiveStats({ snapshot }: { snapshot: Snapshot }) {
   );
   let body;
   switch (g.game) {
-    case 'count': body = <>{big(live?.game === 'count' ? live.answered : g.answered, '已作答')}<span className="text-lg font-black">{g.sub === 'flock' ? '羊群跳柵欄中' : g.sub === 'answer' ? '作答中（15 秒）' : `答案 ${g.actual} 隻`}</span></>; break;
+    case 'count': body = <>{big(live?.game === 'count' ? live.answered : g.answered, '已作答')}<span className="text-lg font-black">{g.sub === 'flock' ? '羊群跳柵欄中' : g.sub === 'answer' ? '作答中（10 秒）' : `答案 ${g.actual}`}</span></>; break;
     case 'race': body = <>{big(live?.game === 'race' ? live.finishers : g.finishers, '抵達終點')}{big(live?.game === 'race' ? live.participants : g.participants, '參賽')}</>; break;
     case 'shear': body = big(live?.game === 'shear' ? live.totalSnips : g.totalSnips, '全場已剪（撮）'); break;
-    case 'icecream': body = <>{big(live?.game === 'icecream' ? live.players : g.players, '已出手')}{big(`${live?.game === 'icecream' ? live.highest : g.highest} 球`, '目前最高')}</>; break;
     case 'herd': body = <>{big(live?.game === 'herd' ? live.answered : g.answered, '已作答')}<span className="text-lg font-black">第 {g.index + 1}/{g.total} 題，{g.sub === 'question' ? '作答中' : '已公布'}</span></>; break;
-    case 'flash': {
-      const reacted = live?.game === 'flash' ? live.reacted : g.reacted, fouls = live?.game === 'flash' ? live.fouls : g.fouls;
-      body = <>{big(`${g.round}/${g.total}`, '輪')}<span className="text-2xl font-black" style={{ color: g.sub === 'go' ? '#3DDC84' : g.sub === 'wait' ? '#E63946' : undefined }}>{g.sub === 'wait' ? '紅燈等待中' : g.sub === 'go' ? '綠燈！' : '本輪結果'}</span>{big(reacted, '本輪已按')}{big(fouls, '本輪犯規')}</>;
-      break;
-    }
     case 'circle': body = <>{big(live?.game === 'circle' ? live.attempts : g.attempts, '全場已畫')}{big((live?.game === 'circle' ? live.top10 : g.top10)[0]?.value.toFixed(1) ?? '–', '目前最高分')}</>; break;
   }
   return <PaperCard className="flex flex-wrap items-center gap-x-10 gap-y-3 p-5">{body}</PaperCard>;

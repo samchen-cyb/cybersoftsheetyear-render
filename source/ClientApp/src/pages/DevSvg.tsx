@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { Sheep, type SheepPose } from '../components/svg/Sheep';
 import { GiantSheep } from '../components/svg/GiantSheep';
 import { Bush, EarTag, Fence, FinishRibbon, QuizShape, Scissors } from '../components/svg/Props';
-import { SwirlImage } from '../components/SwirlImage';
 
 /** /dev/svg — every character and prop on one sheet for design review. */
 export default function DevSvg() {
@@ -35,9 +34,6 @@ export default function DevSvg() {
           <Fence className="h-40" /><FinishRibbon className="h-40 w-8" />
           {[0, 1, 2, 3].map(k => <QuizShape key={k} kind={k as 0 | 1 | 2 | 3} className="w-14" />)}
           <EarTag color={2} no={128} className="w-14" />
-        </div>
-        <div className="paper col-span-2 flex items-end gap-6 p-4">
-          {[0, 1, 2].map(i => <SwirlImage key={i} className="h-56" />)}
         </div>
       </section>
     </div>

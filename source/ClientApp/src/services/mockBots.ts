@@ -1,14 +1,10 @@
 // Simulated players for mock previews, so the host walls and lanes have life.
 import type { GameEngine } from './gameEngine';
-import { BEAD_MS, Swirl, botAim, packBeads } from './softServe';
-
-/** a bot's ice cream in progress */
-interface BotPiece { no: number; sim: Swirl; startAt: number; stopAt: number; sent: number; lastSend: number; seed: number; flavor: number; over: number }
 
 const SURNAMES = '陳林黃張李王吳劉蔡楊許鄭謝郭洪曾邱廖賴周';
 const GIVEN = ['怡君', '志豪', '雅婷', '家豪', '淑芬', '建宏', '佳穎', '宗翰', '惠雯', '俊傑', '雅雯', '冠廷', '詩涵', '承恩', '欣怡', '柏翰'];
 
-interface Bot { conn: string; id: string; skill: number; batchSeq: number; acc: number; lastSend: number; plan: Map<string, number>; ice?: BotPiece }
+interface Bot { conn: string; id: string; skill: number; batchSeq: number; acc: number; lastSend: number; plan: Map<string, number> }
 
 export class MockBots {
   private bots: Bot[] = [];
@@ -54,7 +50,7 @@ export class MockBots {
       this.toJoin--;
     }
     const g = e.g;
-    if (!g || e.phase.kind !== 'playing') { for (const b of this.bots) { b.plan.clear(); b.ice = undefined; } return; }
+    if (!g || e.phase.kind !== 'playing') { for (const b of this.bots) b.plan.clear(); return; }
 
     for (const b of this.bots) {
       switch (g.game) {
@@ -66,7 +62,7 @@ export class MockBots {
           break;
         case 'race':
         case 'shear': {
-          const rate = (g.game === 'race' ? 5.2 : 8.5) * b.skill;
+          const rate = (g.game === 'race' ? 4.4 : 8.5) * b.skill;
           b.acc += rate * 0.1 * (0.6 + Math.random() * 0.8);
           if (now - b.lastSend >= 180 && b.acc >= 1) {
             const d = Math.floor(b.acc);
@@ -75,50 +71,14 @@ export class MockBots {
           }
           break;
         }
-        case 'icecream': {
-          // circle wide, spiral in, let go after a while; another piece if time allows
-          let p = b.ice;
-          if (!p || (p.over && now - p.over > 2500 && g.endsAt - now > 15_000)) {
-            const start = b.plan.get('ice') ?? b.plan.set('ice', now + 500 + Math.random() * 2500).get('ice')!;
-            if (now < start) break;
-            b.ice = p = { no: (p?.no ?? 0) + 1, sim: new Swirl(), startAt: now, stopAt: now + (14 + b.skill * 22 + Math.random() * 6) * 1000,
-              sent: 0, lastSend: now, seed: Math.random() * 3, flavor: Math.floor(Math.random() * 3), over: 0 };
-          }
-          if (p.over) break;
-          let status: 0 | 1 | 2 = 0;
-          while (!status && p.sim.beads.length < (now - p.startAt) / BEAD_MS) {
-            const a = botAim((p.sim.beads.length * BEAD_MS) / 1000, b.skill, p.seed);
-            const r = p.sim.lay(a.x, a.z);
-            if (r === 'full') status = 1; else if (r !== 'ok') status = 2;
-          }
-          if (!status && (now >= p.stopAt || now >= g.endsAt - 300)) status = 1;
-          if (status || now - p.lastSend >= 1000) {
-            e.submitIcecream(b.conn, p.no, p.sent, packBeads(p.sim.beads.slice(p.sent)), p.flavor, status);
-            p.sent = p.sim.beads.length; p.lastSend = now;
-            if (status) p.over = now;
-          }
-          break;
-        }
         case 'herd': {
           if (g.sub !== 'question' || g.answers.has(b.id)) break;
           const key = 'h' + g.index;
-          const at = b.plan.get(key) ?? b.plan.set(key, now + 900 + Math.random() * 7000).get(key)!;
+          const at = b.plan.get(key) ?? b.plan.set(key, now + 900 + Math.random() * 5500).get(key)!;
           if (now < at) break;
           // a loose herd: each question has a favourite the bots lean towards
           const n = g.dist.length, fav = (g.index * 7 + 1) % n;
           e.answerHerd(b.conn, g.index, Math.random() < .45 + .2 * b.skill ? fav : Math.floor(Math.random() * n));
-          break;
-        }
-        case 'flash': {
-          const key = 'f' + g.round;
-          if ((g.times.get(b.id)?.[g.round - 1] ?? 0) !== 0) break;
-          if (g.sub === 'wait') {
-            if (!b.plan.has(key + 'jump')) b.plan.set(key + 'jump', Math.random() < .04 ? 1 : 0);
-            if (b.plan.get(key + 'jump') === 1 && Math.random() < .02) e.submitFlash(b.conn, g.round, -1);
-          } else if (g.sub === 'go') {
-            const ms = b.plan.get(key) ?? b.plan.set(key, 190 + (1.1 - b.skill) * 320 + Math.random() * 140).get(key)!;
-            if (now - g.goStart >= ms + 60) e.submitFlash(b.conn, g.round, Math.round(ms));
-          }
           break;
         }
         case 'circle': {

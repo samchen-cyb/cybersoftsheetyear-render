@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Send, Smartphone, Zap } from 'lucide-react';
 import { useGame, useRemaining } from '../../hooks/useGame';
 import { requestMotion, useMotionState, useShake } from '../../hooks/useShake';
@@ -6,15 +6,10 @@ import { Sheep } from '../../components/svg/Sheep';
 import { Scissors } from '../../components/svg/Props';
 import { haptics } from '../../lib/haptics';
 import { PaperCard, StatusLight, Ticker, ToyButton } from '../../components/ui';
-import { RULES } from '../../lib/rules';
-import { GAME_NAMES, isTrial, stageOf, type GameId, type PlayerSelf, type Snapshot } from '../../services/IGameClient';
+import { rulesOf } from '../../lib/rules';
+import { defaultStageName, isTrial, levelOf, stageOf, type GameId, type PlayerSelf, type Snapshot } from '../../services/IGameClient';
 import { CirclePad } from './FunPads';
-import { FlashPad, HerdPad } from './PartyPads';
-import { SwirlImage } from '../../components/SwirlImage';
-
-// the 3D soft-serve pad brings three.js along: fetched when its rules card is up, not on every phone at the door
-const loadIcePad = () => import('./IcecreamPad');
-const IcecreamPad = lazy(() => loadIcePad().then(m => ({ default: m.IcecreamPad })));
+import { HerdPad } from './PartyPads';
 
 export default function PlayPage() {
   const { status, snapshot, self, needsJoin } = useGame();
@@ -130,7 +125,7 @@ function Router({ snapshot, self }: { snapshot: Snapshot; self: PlayerSelf }) {
 function useStageName(game: GameId) {
   const { snapshot } = useGame();
   const st = stageOf(snapshot);
-  return st && st.stage.game === game ? st.name : GAME_NAMES[game];
+  return st && st.stage.game === game ? st.name : defaultStageName({ game });
 }
 
 function InfoCard({ children, kraft }: { children: ReactNode; kraft?: boolean }) {
@@ -153,28 +148,34 @@ function Lobby({ self }: { self: PlayerSelf }) {
 }
 
 function Rules({ game, snapshot }: { game: GameId; snapshot: Snapshot }) {
-  useEffect(() => { if (game === 'icecream') void loadIcePad(); }, [game]);
   const motion = useMotionState();
-  const shake = game === 'race' && snapshot.options.raceMode === 'shake';
+  const shake = game === 'race';
   return (
     <>
       <InfoCard kraft>
         <p className="text-fs-sm">下一關</p>
         <h2 className="text-fs-2xl font-black leading-tight">{useStageName(game)}</h2>
       </InfoCard>
-      <p className="text-fs-lg leading-relaxed">{RULES[game].phone}</p>
+      <p className="text-fs-lg leading-relaxed">{rulesOf(game, levelOf(stageOf(snapshot)?.stage)).phone}</p>
       <div className="mt-auto">
         {shake && (motion === 'granted' ? (
           <p className="paper p-4 text-center">搖晃偵測已開啟，比賽開始後用力搖。</p>
         ) : motion === 'unknown' ? (
-          <ToyButton tone="gold" className="flex w-full items-center justify-center gap-3 py-6 text-fs-xl font-black" onClick={() => void requestMotion()}>
-            <Smartphone className="size-8" strokeWidth={2.5} />允許偵測搖晃
-          </ToyButton>
+          <AllowShake className="w-full py-6" />
         ) : (
-          <p className="paper p-4 text-center">這支手機不能偵測搖晃，比賽時會改用狂點加速鍵。</p>
+          <p className="paper p-4 text-center">這支手機不能偵測搖晃，比賽時會改用加速鍵，速度跟搖手機差不多。</p>
         ))}
       </div>
     </>
+  );
+}
+
+/** iOS only shows its permission prompt from a tap, so every phone gets this button. */
+function AllowShake({ className = '' }: { className?: string }) {
+  return (
+    <ToyButton tone="gold" className={`flex items-center justify-center gap-3 text-fs-xl font-black ${className}`} onClick={() => void requestMotion()}>
+      <Smartphone className="size-8" strokeWidth={2.5} />允許偵測搖晃
+    </ToyButton>
   );
 }
 
@@ -199,9 +200,6 @@ function RoundResult({ game, self }: { game: GameId; self: PlayerSelf }) {
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-4 text-center">
       <p className="text-fs-lg">{useStageName(game)} {trial ? '試玩結束' : '結束'}</p>
-      {g?.game === 'icecream' && g.bestArt && <SwirlImage art={g.bestArt} className="h-[34dvh] w-full" alt="你最高的一份霜淇淋" />}
-      {g?.game === 'icecream' && <p className="text-fs-lg">{g.best ? `最高的一份 ${g.best.toFixed(1)} cm` : '這局沒有完成的作品'}</p>}
-      {g?.game === 'flash' && g.avg !== undefined && <p className="text-fs-lg">最快 <span className="num-tab font-black">{g.avg}</span> ms</p>}
       {trial ? (
         <div className="paper w-full p-6" style={{ background: 'var(--c-caution)' }}>
           {rank ? <p className="text-fs-xl font-black">試玩第 {rank} 名</p> : null}
@@ -240,12 +238,8 @@ function Playing({ snapshot, self }: { snapshot: Snapshot; self: PlayerSelf }) {
     case 'count': return <CountPad state={g} self={self} />;
     case 'race': return <RacePad state={g} self={self} />;
     case 'shear': return <ShearPad self={self} endsAt={g.endsAt} />;
-    case 'icecream': return (
-      <Suspense fallback={<p className="m-auto text-fs-lg">霜淇淋機準備中…</p>}><IcecreamPad state={g} self={self} /></Suspense>
-    );
     case 'circle': return <CirclePad state={g} self={self} />;
     case 'herd': return <HerdPad state={g} self={self} />;
-    case 'flash': return <FlashPad state={g} self={self} />;
   }
 }
 
@@ -266,7 +260,7 @@ function CountPad({ state, self }: { state: Extract<Snapshot['game'], { game: 'c
       <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center">
         <p className="text-fs-lg">正確答案</p>
         <p className="num-big text-fs-hero">{state.actual}</p>
-        {state.tally && <p>向右 {state.tally.right} 隻、向左 {state.tally.left} 隻、黃金羊 {state.tally.gold} 隻</p>}
+        {state.tally && <p>向右 {state.tally.right} 隻、向左 {state.tally.left} 隻{state.level === 2 && <>、黃金羊 {state.tally.gold} 隻</>}</p>}
         <p className="text-fs-lg">{mine?.submitted !== undefined ? `你猜 ${mine.submitted}，差 ${Math.abs(mine.submitted - (state.actual ?? 0))}` : '這一輪你沒有送出'}</p>
         {mine?.roundRank ? <p className="text-fs-xl font-black">第 {mine.roundRank} 名，+{mine.points} 分</p> : null}
       </div>
@@ -286,8 +280,8 @@ function CountPad({ state, self }: { state: Extract<Snapshot['game'], { game: 'c
       </div>
       {sent === undefined && (
         <div className="flex h-[45%] flex-col gap-3">
-          <div className="grid flex-1 grid-cols-3 gap-3">
-            {([[-1, '−1', '向左', undefined], [1, '+1', '向右', 'grass'], [2, '+2', '黃金羊', 'gold']] as const).map(([d, big, small, tone]) => (
+          <div className={`grid flex-1 gap-3 ${state.level === 1 ? 'grid-cols-2' : 'grid-cols-3'}`}>
+            {([[-1, '−1', '向左', undefined], [1, '+1', '向右', 'grass'], [2, '+2', '黃金羊', 'gold']] as const).filter(([d]) => d !== 2 || state.level === 2).map(([d, big, small, tone]) => (
               <ToyButton key={d} tone={tone} aria-label={`${small} ${big}`} className="flex flex-col items-center justify-center gap-1"
                 onPointerDown={() => { haptics.tap(); setN(x => Math.max(0, Math.min(999, x + d))); }}>
                 <span className="num-big text-[13vw] leading-none">{big}</span>
@@ -313,7 +307,7 @@ function CountPad({ state, self }: { state: Extract<Snapshot['game'], { game: 'c
 function RacePad({ state, self }: { state: Extract<Snapshot['game'], { game: 'race' }>; self: PlayerSelf }) {
   const { client } = useGame();
   const motion = useMotionState();
-  const shake = state.mode === 'shake' && motion === 'granted';
+  const shake = motion === 'granted';
   const [local, setLocal] = useState(0);
   const lastTap = useRef(0);
   const server = self.game?.game === 'race' ? self.game.progress : 0;
@@ -321,9 +315,9 @@ function RacePad({ state, self }: { state: Extract<Snapshot['game'], { game: 'ra
   // only the server says you crossed the line; until then keep the button live
   const finished = server >= state.goal;
   const bump = () => {
-    // the tap fallback in shake mode is throttled so tapping can't beat shaking
+    // the button for phones without a sensor is throttled so tapping can't beat shaking
     const now = performance.now();
-    if (state.mode === 'shake' && now - lastTap.current < 200) return;
+    if (now - lastTap.current < 200) return;
     lastTap.current = now;
     if (finished) return;
     haptics.tap();
@@ -336,7 +330,7 @@ function RacePad({ state, self }: { state: Extract<Snapshot['game'], { game: 'ra
     <>
       <InfoCard>
         <div className="flex items-baseline justify-between">
-          <span className="text-fs-lg">{finished ? `抵達終點，第 ${rank ?? '-'} 名` : count >= state.goal ? '衝線中，繼續按！' : `目前第 ${rank ?? '-'} 名`}</span>
+          <span className="text-fs-lg">{finished ? `抵達終點，第 ${rank ?? '-'} 名` : count >= state.goal ? '衝線中，繼續搖！' : `目前第 ${rank ?? '-'} 名`}</span>
           <TimeLeft endsAt={state.endsAt} />
         </div>
         <div className="mt-3 h-6 overflow-hidden rounded-full border-[3px] border-line bg-surface-2">
@@ -350,6 +344,8 @@ function RacePad({ state, self }: { state: Extract<Snapshot['game'], { game: 'ra
           <span className="text-fs-2xl font-black">用力搖</span>
           <Sheep pose="run" tagColor={self.player.tagColor} className="w-40" />
         </div>
+      ) : motion === 'unknown' ? (
+        <AllowShake className="flex-1" />
       ) : (
         <ToyButton tone="grass" className="flex flex-1 flex-col items-center justify-center gap-2" onPointerDown={bump} aria-label="加速">
           <Sheep pose="run" tagColor={self.player.tagColor} className="w-44" />

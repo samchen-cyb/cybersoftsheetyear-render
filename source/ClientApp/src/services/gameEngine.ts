@@ -2,27 +2,37 @@
 // Server/Game/GameEngine.cs implements the same rules for production.
 import {
   CONFIRM_TOKEN, GAME_ORDER,
-  type AdminCommand, type HerdQuestion, type CircleBest, type Stage, type TapGame, type AdminState, type CommandResult, type GameId, type GameState, type FlockTally, type Jump,
+  levelOf, type AdminCommand, type CountLevel, type HerdQuestion, type CircleBest, type Stage, type TapGame, type AdminState, type CommandResult, type GameId, type GameState, type FlockTally, type Jump,
   type LivePatch, type Phase, type PlayerSelf, type PlayerTag, type RankRow,
   type RegisterResult, type Role, type SelfGame, type ServerEvents, type Snapshot, type TagColor,
 } from './IGameClient';
 import { DEFAULT_HERD } from './defaultHerd';
-import { BEAD_MS, BEAD_SCALE, MAX_BEADS, ROPE_R, artOf } from './softServe';
 import { circleScore } from '../lib/circleScore';
 
-const DEFAULT_STAGES = (): Stage[] => GAME_ORDER.map(g => ({ id: g, game: g }));
-const ICE_MS = 60_000;
-const ICE_SLACK_MS = 3000;  // network jitter allowed when checking how fast an ice cream grows      // a round: several ice creams of up to 45 s each
+/** Each game once, 數羊 as two levels: the second adds golden sheep. */
+const DEFAULT_STAGES = (): Stage[] => GAME_ORDER.flatMap((g): Stage[] => (g === 'count'
+  ? [{ id: 'count', game: g, level: 1 }, { id: 'count2', game: g, level: 2 }] : [{ id: g, game: g }]));
+/**
+ * Saves from before 數羊 had levels: a single 數羊 stage becomes level 1 followed by a new level 2;
+ * with several, the first is level 1 and the others level 2.
+ */
+function addLevels(stages: Stage[]): Stage[] {
+  const old = stages.filter(x => x.game === 'count' && !x.level);
+  if (!old.length) return stages;
+  const title = old[0].title === '夢境試煉：羊群召喚術' ? undefined : old[0].title; // now the default name, with its level
+  old.forEach((x, i) => { x.level = i ? 2 : 1; });
+  if (old.length > 1 || stages.some(x => x.id === 'count2')) return stages;
+  old[0].title = title && title.slice(0, 17) + '（一）';
+  return stages.flatMap(x => (x === old[0] ? [x, { id: 'count2', game: 'count', level: 2, title: title && title.slice(0, 17) + '（二）' } satisfies Stage] : [x]));
+}
 const HERD_PTS = 20;       // per question, for picking the majority
-const HERD_MS = 10_000;
+const HERD_MS = 8_000;
 const HERD_PER_ROUND = 8, HERD_PER_ROUND_MAX = 20;
 const COUNT_ANSWER_MS = 10_000;
-const FLASH_ROUNDS = 3, FLASH_TRIAL_ROUNDS = 2, FLASH_GO_MS = 2500, FLASH_BETWEEN_MS = 3000;
 /** practice runs use demo questions so the real ones stay secret */
 const DEMO_HERD: HerdQuestion[] = [{ id: 'demo', text: '試玩題：粽子你吃哪一派？', options: ['北部粽', '南部粽'] }];
-const FLASH_MIN_MS = 100, FLASH_MAX_MS = 2500, FLASH_MISS_MS = 1000;
-const flashWait = () => 2000 + Math.floor(Math.random() * 3001); // red for 2–5 s, never announced
-const RACE_TAP_RATE = 16;  // race in tap mode: two thumbs manage ~12–14 taps/s, so the anti-autoclicker cap sits above that
+/** shakes to the finish line; phones report at most 5 a second, so the anti-cheat cap sits just above that */
+const RACE_GOAL = 80, RACE_RATE = 6, RACE_MS = 30_000;
 
 export type Target = 'host' | 'admin' | 'players' | { player: string };
 export type Emit = <E extends keyof ServerEvents>(to: Target, event: E, payload: ServerEvents[E]) => void;
@@ -37,11 +47,11 @@ const CROSS_MS: Record<1 | 2 | 3, number> = { 1: 3400, 2: 2500, 3: 1800 };
 const FLOCK_LEAD_MS = 2400;
 
 const rnd = (n: number) => Math.floor(Math.random() * n);
-/** One 數羊 round: sheep running right (+1), left (-1) and golden ones (+2) over about 18 s. The running total never drops below 0. */
-export function makeFlock(trial: boolean): { jumps: Jump[]; actual: number; tally: FlockTally; end: number } {
+/** One 數羊 round: sheep running right (+1), left (-1) and (level 2 only) golden ones (+2) over about 18 s. The running total never drops below 0. */
+export function makeFlock(trial: boolean, level: CountLevel): { jumps: Jump[]; actual: number; tally: FlockTally; end: number } {
   const n = trial ? 10 + rnd(3) : 28 + rnd(7); // practice: a short flock
   const left = trial ? 2 + rnd(2) : 6 + rnd(4);
-  const gold = trial ? 1 + rnd(2) : 3 + rnd(3);
+  const gold = level === 1 ? 0 : trial ? 1 + rnd(2) : 3 + rnd(3);
   const vals: Jump['v'][] = Array.from({ length: n }, (_, i) => (i < left ? -1 : i < left + gold ? 2 : 1));
   for (let i = n - 1; i > 0; i--) { const k = rnd(i + 1); [vals[i], vals[k]] = [vals[k], vals[i]]; }
   for (let i = 0, sum = 0; i < n; sum += vals[i++]) {
@@ -65,34 +75,19 @@ export function makeFlock(trial: boolean): { jumps: Jump[]; actual: number; tall
   return { jumps, actual: vals.reduce((a, v) => a + v, 0), tally: { right: n - left - gold, left, gold }, end };
 }
 
-type CountG = { game: 'count'; sub: 'flock' | 'answer' | 'reveal'; endsAt?: number; actual: number; tally: FlockTally; jumps: Jump[]; startAt: number;
+type CountG = { game: 'count'; level: CountLevel; sub: 'flock' | 'answer' | 'reveal'; endsAt?: number; actual: number; tally: FlockTally; jumps: Jump[]; startAt: number;
   guesses: Map<string, { v: number; at: number }>; top10: RankRow[]; mine: Map<string, { rank: number; pts: number }> };
-type RaceG = { game: 'race'; mode: 'shake' | 'tap'; goal: number; rate: number; startAt: number; endsAt: number;
+type RaceG = { game: 'race'; goal: number; rate: number; startAt: number; endsAt: number;
   counts: Map<string, number>; raw: Map<string, number>; order: string[]; seqs: Map<string, number>; mine: Map<string, { rank: number; pts: number }> };
 type ShearG = { game: 'shear'; startAt: number; endsAt: number; counts: Map<string, number>; raw: Map<string, number>; total: number; woolPerSheep: number;
   rate: number; seqs: Map<string, number>; mine: Map<string, { rank: number; pts: number }> };
 type Mine = Map<string, { rank: number; pts: number }>;
-/** status 0 piping, 1 finished, 2 fell */
-type IcePiece = { no: number; startAt: number; flat: number[]; flavor: number; status: 0 | 1 | 2; cm: number };
-type IceG = { game: 'icecream'; startAt: number; endsAt: number; pieces: Map<string, IcePiece>;
-  best: Map<string, { cm: number; art: number[]; at: number }>; mine: Mine };
 type HerdG = { game: 'herd'; questions: HerdQuestion[]; sub: 'question' | 'reveal'; index: number; qStart: number; endsAt?: number;
   answers: Map<string, { c: number; ms: number }>; totals: Map<string, number>; totalMs: Map<string, number>;
   lastPts: Map<string, number>; dist: number[]; majority: number[] };
-type FlashG = { game: 'flash'; sub: 'wait' | 'go' | 'between'; round: number; total: number; goAt: number; goStart: number; endsAt?: number;
-  times: Map<string, number[]>; roundTop: RankRow[]; mine: Mine };
 type CircleG = { game: 'circle'; startAt: number; endsAt: number; attempts: number;
   best: Map<string, { score: number; points: number[]; at: number }>; last: Map<string, number>; tries: Map<string, number>; mine: Mine };
-type G = CountG | HerdG | FlashG | RaceG | ShearG | IceG | CircleG;
-
-/** Count a tap immediately, but only charge a missed round once it closes. */
-const flashScore = (g: FlashG, t: number[]) => {
-  const rounds = g.sub === 'between' || t[g.round - 1] !== 0 ? g.round : g.round - 1;
-  return Math.min(...t.slice(0, rounds).map(x => (x > 0 ? x : FLASH_MISS_MS)));
-};
-/** Height in cm of beads as sent (ints, see softServe), from their highest y. */
-const iceCm = (maxY: number) => Math.round((maxY / BEAD_SCALE + ROPE_R) * 100) / 10;
-const flashBest = (t: number[]) => { const v = t.filter(x => x > 0); return v.length ? Math.min(...v) : 0; };
+type G = CountG | HerdG | RaceG | ShearG | CircleG;
 
 export interface EngineSave {
   players: PlayerRec[]; herd?: HerdQuestion[]; herdPlayed?: string[]; completed: string[];
@@ -115,7 +110,7 @@ export class GameEngine {
   private current: string | null = null;  // stage the phase belongs to
   herd: HerdQuestion[] = structuredClone(DEFAULT_HERD);
   private herdPlayed = new Set<string>(); // question ids asked in real rounds
-  private options: Snapshot['options'] = { raceMode: 'tap', herdPerRound: HERD_PER_ROUND };
+  private options: Snapshot['options'] = { herdPerRound: HERD_PER_ROUND };
   g: G | null = null;
   private roundPoints = new Map<string, number>();
   private prevRanks = new Map<string, number>();
@@ -234,59 +229,6 @@ export class GameEngine {
     return ok();
   }
 
-  /** The phone measures the reaction itself (green shown → finger down), so network lag doesn't count. */
-  submitFlash(connId: string, round: number, ms: number): CommandResult {
-    const id = this.playerOf(connId);
-    const g = this.g;
-    if (!id) return fail('請先進場');
-    if (g?.game !== 'flash' || this.phase.kind !== 'playing' || round !== g.round || g.sub === 'between') return fail('這一輪已經結束了');
-    let t = g.times.get(id);
-    if (!t) { t = new Array<number>(g.total).fill(0); g.times.set(id, t); }
-    if (t[round - 1] !== 0) return fail('這一輪已經按過了');
-    // a tap while the server still shows red, or one faster than humanly possible, is a false start
-    t[round - 1] = g.sub === 'wait' || !(ms >= FLASH_MIN_MS) ? -1 : Math.min(Math.round(ms), FLASH_MAX_MS);
-    this.dSelf.add(id); this.dLive = true;
-    return ok();
-  }
-
-  submitIcecream(connId: string, no: number, from: number, beads: number[], flavor: number, status: number): CommandResult {
-    const id = this.playerOf(connId);
-    const g = this.g;
-    if (!id) return fail('請先進場');
-    if (g?.game !== 'icecream' || this.phase.kind !== 'playing') return fail('現在不能擠冰淇淋');
-    if (!Number.isInteger(no) || no < 1 || !Number.isInteger(from) || from < 0 || ![0, 1, 2].includes(status) || ![0, 1, 2].includes(flavor)) return fail('冰淇淋格式不正確');
-    if (!Array.isArray(beads) || beads.length % 3 || beads.length > 1800 || beads.some((v, i) => !Number.isInteger(v)
-      || (i % 3 === 1 ? v < -2500 || v > 8000 : Math.abs(v) > 1300))) return fail('冰淇淋格式不正確');
-    const now = Date.now();
-    let p = g.pieces.get(id);
-    if (!p || no > p.no) {
-      if (p && p.status === 0) this.iceFinish(g, id, p, 1, now); // its last message never came: count it as finished
-      if (from !== 0) return fail('resync:0');
-      p = { no, startAt: now, flat: [], flavor, status: 0, cm: 0 };
-      g.pieces.set(id, p);
-    } else if (no < p.no) return fail('這一份已經結束了');
-    else if (p.status !== 0) return fail('這一份已經結束了');
-    else if (from * 3 !== p.flat.length) return fail('resync:' + p.flat.length / 3);
-    const total = (p.flat.length + beads.length) / 3;
-    // the machine lays one bead every BEAD_MS; a tower can't grow faster than about 1 cm a second.
-    // ICE_SLACK_MS covers a first message that took longer to arrive than the later ones (slow phone network).
-    if (total > MAX_BEADS || total > (now - p.startAt + ICE_SLACK_MS) / BEAD_MS) return fail('擠太快了');
-    let maxY = -Infinity;
-    for (let i = 1; i < beads.length; i += 3) maxY = Math.max(maxY, beads[i]);
-    const cm = Math.max(p.cm, beads.length ? iceCm(maxY) : 0);
-    if (cm > 5 + 1.4 * (now - p.startAt + ICE_SLACK_MS) / 1000) return fail('擠太快了');
-    p.flat.push(...beads); p.cm = cm;
-    if (status) this.iceFinish(g, id, p, status as 1 | 2, now);
-    this.dSelf.add(id); this.dLive = true;
-    return ok();
-  }
-
-  /** A piece ends: a finished one may become the player's best; one that fell never counts. */
-  private iceFinish(g: IceG, id: string, p: IcePiece, status: 1 | 2, now: number) {
-    p.status = status;
-    if (status === 1 && p.cm > 0 && p.cm > (g.best.get(id)?.cm ?? 0)) g.best.set(id, { cm: p.cm, art: artOf(p.flavor, p.flat), at: now });
-  }
-
   submitCircle(connId: string, points: number[]): CommandResult {
     const id = this.playerOf(connId);
     const g = this.g;
@@ -324,13 +266,13 @@ export class GameEngine {
         const st = this.stages.find(x => x.id === cmd.id);
         if (!st) return fail('找不到這個關卡，請重新整理');
         if (busy) return fail('目前關卡還在進行，請先結束或跳過');
-        if (cmd.options?.raceMode) this.options.raceMode = cmd.options.raceMode;
         return this.enterStage(st);
       }
       case 'stageAdd': {
         if (!GAME_ORDER.includes(cmd.game)) return fail('未知的遊戲');
         if (this.stages.length >= 30) return fail('最多 30 關');
-        const st: Stage = { id: `${cmd.game}-${rid(5)}`, game: cmd.game, title: cleanTitle(cmd.title) };
+        const st: Stage = { id: `${cmd.game}-${rid(5)}`, game: cmd.game, title: cleanTitle(cmd.title),
+          ...(cmd.game === 'count' ? { level: cmd.level === 1 ? 1 : 2 } : {}) };
         const at = this.stages.findIndex(x => x.id === cmd.after);
         this.stages.splice(at < 0 ? this.stages.length : at + 1, 0, st);
         return this.stagesChanged();
@@ -512,31 +454,24 @@ export class GameEngine {
     const online = this.onlineIds();
     switch (game) {
       case 'count': {
-        const { jumps, actual, tally, end } = makeFlock(trial);
-        this.g = { game: 'count', sub: 'flock', endsAt: now + end + 400, actual, tally, jumps, startAt: now,
+        const level = levelOf(this.stages.find(x => x.id === this.current));
+        const { jumps, actual, tally, end } = makeFlock(trial, level);
+        this.g = { game: 'count', level, sub: 'flock', endsAt: now + end + 400, actual, tally, jumps, startAt: now,
           guesses: new Map(), top10: [], mine: new Map() };
         break;
       }
-      case 'race': {
-        const shake = this.options.raceMode === 'shake';
-        this.g = { game: 'race', mode: this.options.raceMode, goal: shake ? 80 : 120, rate: shake ? 6 : RACE_TAP_RATE, startAt: now,
-          endsAt: now + 45_000, counts: new Map(), raw: new Map(), order: [], seqs: new Map(), mine: new Map() };
+      case 'race':
+        this.g = { game: 'race', goal: RACE_GOAL, rate: RACE_RATE, startAt: now,
+          endsAt: now + RACE_MS, counts: new Map(), raw: new Map(), order: [], seqs: new Map(), mine: new Map() };
         break;
-      }
       case 'shear':
         this.g = { game: 'shear', startAt: now, endsAt: now + 20_000, counts: new Map(), raw: new Map(), total: 0,
           woolPerSheep: Math.max(60, online.size * 16), rate: 15, seqs: new Map(), mine: new Map() };
-        break;
-      case 'icecream':
-        this.g = { game: 'icecream', startAt: now, endsAt: now + ICE_MS, pieces: new Map(), best: new Map(), mine: new Map() };
         break;
       case 'herd':
         this.g = { game: 'herd', questions: structuredClone(trial ? DEMO_HERD : this.herdPick()), sub: 'question', index: -1, qStart: 0, answers: new Map(),
           totals: new Map(), totalMs: new Map(), lastPts: new Map(), dist: [], majority: [] };
         this.herdNext();
-        break;
-      case 'flash':
-        this.g = { game: 'flash', sub: 'wait', round: 1, total: trial ? FLASH_TRIAL_ROUNDS : FLASH_ROUNDS, goAt: now + flashWait(), goStart: 0, times: new Map(), roundTop: [], mine: new Map() };
         break;
       case 'circle':
         this.g = { game: 'circle', startAt: now, endsAt: now + 30_000, attempts: 0, best: new Map(), last: new Map(), tries: new Map(), mine: new Map() };
@@ -572,13 +507,6 @@ export class GameEngine {
         top10 = rows(ids, id => g.counts.get(id) ?? 0);
         break;
       }
-      case 'icecream': {
-        // pieces still being piped when time runs out count as finished
-        for (const [pid, p] of g.pieces) if (p.status === 0) this.iceFinish(g, pid, p, 1, Date.now());
-        this.award('icecream', this.iceOrder(g), [...g.pieces.keys()], g.mine);
-        top10 = this.iceTop(g, false);
-        break;
-      }
       case 'circle': {
         const ids = this.circleOrder(g);
         this.award('circle', ids.filter(id => g.best.get(id)!.score > 0), ids, g.mine);
@@ -589,13 +517,6 @@ export class GameEngine {
         if (g.sub === 'question') this.herdReveal();
         top10 = this.herdTop(g);
         break;
-      case 'flash': {
-        if (g.sub === 'go') this.flashBetween(g, Date.now());
-        const ids = this.flashOrder(g);
-        this.award('flash', ids, ids, g.mine);
-        top10 = this.flashTop(g);
-        break;
-      }
     }
     // a practice run never completes the stage
     if (this.current && !this.trial) this.completed.add(this.current);
@@ -689,52 +610,6 @@ export class GameEngine {
       .flatMap(([id, v], i) => { const t = this.players.get(id)?.tag; return t ? [{ rank: i + 1, player: t, value: v, detail: `跟對 ${v / HERD_PTS} 題` }] : []; });
   }
 
-  // ── flash
-  private flashBetween(g: FlashG, now: number) {
-    const r = g.round - 1;
-    g.roundTop = [...g.times.entries()].filter(e => e[1][r] > 0).sort((a, b) => a[1][r] - b[1][r]).slice(0, 5)
-      .flatMap(([id, t], i) => { const tag = this.players.get(id)?.tag; return tag ? [{ rank: i + 1, player: tag, value: t[r] }] : []; });
-    g.sub = 'between'; g.endsAt = now + FLASH_BETWEEN_MS;
-    this.dSnap = this.dSelfAll = true; this.dLive = true;
-  }
-  private flashOrder(g: FlashG): string[] {
-    const best = (t: number[]) => flashBest(t) || Infinity;
-    return [...g.times.entries()].filter(e => e[1].some(v => v !== 0))
-      .sort((a, b) => flashScore(g, a[1]) - flashScore(g, b[1]) || best(a[1]) - best(b[1])).map(e => e[0]);
-  }
-  private flashTop(g: FlashG): RankRow[] {
-    return this.flashOrder(g).slice(0, 10).flatMap((id, i) => {
-      const tag = this.players.get(id)?.tag; const t = g.times.get(id)!; const b = flashBest(t);
-      return tag ? [{ rank: i + 1, player: tag, value: flashScore(g, t), detail: b ? `最快 ${b} ms` : '全部犯規' }] : [];
-    });
-  }
-
-  // ── ice cream
-  /** Best finished ice cream first; same height → whoever made it first. */
-  private iceOrder(g: IceG): string[] {
-    return [...g.best.entries()].sort((a, b) => b[1].cm - a[1].cm || a[1].at - b[1].at).map(e => e[0]);
-  }
-  /**
-   * Top 10 by best finished height, or, while playing, by a taller piece still being piped.
-   * Art rides along for the first `withArt` rows only, to keep live updates small.
-   */
-  private iceTop(g: IceG, live: boolean, withArt = 10): RankRow[] {
-    const rows: { id: string; cm: number; at: number; pouring: boolean; art: () => number[] }[] = [];
-    for (const [id, b] of g.best) rows.push({ id, cm: b.cm, at: b.at, pouring: false, art: () => b.art });
-    if (live) for (const [id, p] of g.pieces) {
-      if (p.status !== 0 || p.cm <= (g.best.get(id)?.cm ?? 0)) continue;
-      const i = rows.findIndex(r => r.id === id); if (i >= 0) rows.splice(i, 1);
-      rows.push({ id, cm: p.cm, at: p.startAt, pouring: true, art: () => artOf(p.flavor, p.flat) });
-    }
-    rows.sort((a, b) => b.cm - a.cm || a.at - b.at);
-    return rows.slice(0, 10).flatMap((r, i) => {
-      const t = this.players.get(r.id)?.tag;
-      return t ? [{ rank: i + 1, player: t, value: r.cm, detail: r.pouring ? '擠製中' : undefined, art: i < withArt ? r.art() : undefined }] : [];
-    });
-  }
-  private iceHighest(g: IceG) { let m = 0; for (const b of g.best.values()) m = Math.max(m, b.cm); for (const p of g.pieces.values()) if (p.status === 0) m = Math.max(m, p.cm); return m; }
-  private icePouring(g: IceG) { let n = 0; for (const p of g.pieces.values()) if (p.status === 0) n++; return n; }
-
   // ── circle
   private circleOrder(g: CircleG): string[] {
     return [...g.best.entries()].sort((a, b) => b[1].score - a[1].score || a[1].at - b[1].at).map(e => e[0]);
@@ -773,25 +648,8 @@ export class GameEngine {
         case 'circle':
           if (now >= g.endsAt) this.endGame();
           break;
-        case 'icecream':
-          if (now >= g.endsAt) this.endGame();
-          break;
         case 'herd':
           if (g.sub === 'question' && (now >= (g.endsAt ?? 0) || (g.answers.size > 0 && g.answers.size >= online))) this.herdReveal();
-          break;
-        case 'flash':
-          if (g.sub === 'wait' && now >= g.goAt) {
-            g.sub = 'go'; g.goStart = now; g.endsAt = now + FLASH_GO_MS;
-            this.dSnap = this.dSelfAll = true; this.dLive = true;
-          } else if (g.sub === 'go') {
-            let tapped = 0;
-            for (const t of g.times.values()) if (t[g.round - 1] !== 0) tapped++;
-            if (now >= (g.endsAt ?? 0) || (tapped > 0 && tapped >= online)) this.flashBetween(g, now);
-          } else if (g.sub === 'between' && now >= (g.endsAt ?? 0)) {
-            if (g.round >= g.total) { this.endGame(); break; }
-            g.round++; g.sub = 'wait'; g.goAt = now + flashWait(); g.endsAt = undefined; g.roundTop = [];
-            this.dSnap = this.dSelfAll = true; this.dLive = true;
-          }
           break;
       }
     }
@@ -875,29 +733,19 @@ export class GameEngine {
     const host = view === 'host';
     switch (g.game) {
       case 'count':
-        return { game: 'count', sub: g.sub, endsAt: g.endsAt, answered: g.guesses.size,
+        return { game: 'count', level: g.level, sub: g.sub, endsAt: g.endsAt, answered: g.guesses.size,
           flock: host ? { startAt: g.startAt, jumps: g.jumps } : undefined,
           actual: g.sub === 'reveal' ? g.actual : undefined, tally: g.sub === 'reveal' ? g.tally : undefined, top10: g.sub === 'reveal' ? g.top10 : undefined };
       case 'race':
-        return { game: 'race', sub: 'running', endsAt: g.endsAt, goal: g.goal, mode: g.mode, lanes: this.raceLanes(g),
+        return { game: 'race', sub: 'running', endsAt: g.endsAt, goal: g.goal, lanes: this.raceLanes(g),
           finishers: g.order.length, participants: [...g.counts.values()].filter(c => c > 0).length };
       case 'shear':
         return { game: 'shear', sub: 'running', endsAt: g.endsAt, totalSnips: g.total, woolPerSheep: g.woolPerSheep, top10: this.shearTop(g) };
-      case 'icecream':
-        return { game: 'icecream', sub: 'running', endsAt: g.endsAt, top10: this.iceTop(g, true, host ? 3 : 0), players: g.pieces.size, pouring: this.icePouring(g), highest: this.iceHighest(g) };
       case 'herd': {
         const q = g.questions[g.index];
         return { game: 'herd', sub: g.sub, index: g.index, total: g.questions.length, endsAt: g.endsAt, timeLimit: HERD_MS,
           question: q ? { text: q.text, options: [...q.options] } : undefined, answered: g.answers.size,
           reveal: g.sub === 'reveal' ? { distribution: [...g.dist], majority: [...g.majority], top10: this.herdTop(g) } : undefined };
-      }
-      case 'flash': {
-        const r = g.round - 1;
-        let reacted = 0, fouls = 0;
-        for (const t of g.times.values()) { if (t[r] > 0) reacted++; else if (t[r] < 0) fouls++; }
-        // goAt is never sent: the phones only learn about green when it happens
-        return { game: 'flash', sub: g.sub, round: g.round, total: g.total, endsAt: g.endsAt, reacted, fouls,
-          roundTop: g.sub === 'between' ? g.roundTop : undefined, top10: this.flashTop(g) };
       }
       case 'circle':
         return { game: 'circle', sub: 'running', endsAt: g.endsAt, top10: this.circleTop(g), best: host ? this.circleBest(g) : [], attempts: g.attempts };
@@ -912,13 +760,7 @@ export class GameEngine {
       case 'count': return { game: 'count', answered: g.guesses.size, online };
       case 'race': return { game: 'race', lanes: this.raceLanes(g), finishers: g.order.length, participants: [...g.counts.values()].filter(c => c > 0).length };
       case 'shear': return { game: 'shear', totalSnips: g.total, top10: this.shearTop(g) };
-      case 'icecream': return { game: 'icecream', top10: this.iceTop(g, true, 3), players: g.pieces.size, pouring: this.icePouring(g), highest: this.iceHighest(g) };
       case 'herd': return { game: 'herd', answered: g.answers.size, online };
-      case 'flash': {
-        let reacted = 0, fouls = 0;
-        for (const t of g.times.values()) { if (t[g.round - 1] > 0) reacted++; else if (t[g.round - 1] < 0) fouls++; }
-        return { game: 'flash', reacted, fouls };
-      }
       case 'circle': return { game: 'circle', top10: this.circleTop(g), best: this.circleBest(g), attempts: g.attempts };
       default: return null;
     }
@@ -943,27 +785,10 @@ export class GameEngine {
           game = { game: 'shear', snips: g.counts.get(id) ?? 0, rank: m?.rank, points: m?.pts };
           break;
         }
-        case 'icecream': {
-          const m = g.mine.get(id);
-          const idx = this.iceOrder(g).indexOf(id);
-          const b = g.best.get(id);
-          game = { game: 'icecream', piece: g.pieces.get(id)?.no ?? 0, best: b?.cm, bestArt: this.phase.kind === 'roundResult' ? b?.art : undefined,
-            rank: m?.rank || (idx >= 0 ? idx + 1 : undefined), points: m?.pts };
-          break;
-        }
         case 'herd': {
           const a = g.answers.get(id);
           game = { game: 'herd', index: g.index, choice: a?.c, inHerd: g.sub === 'reveal' && a ? g.majority.includes(a.c) : undefined,
             points: g.sub === 'reveal' ? g.lastPts.get(id) ?? 0 : undefined, herdTotal: g.totals.get(id) ?? 0 };
-          break;
-        }
-        case 'flash': {
-          const m = g.mine.get(id);
-          const t = g.times.get(id) ?? new Array<number>(g.total).fill(0);
-          const played = t.some(v => v !== 0);
-          const idx = !m && played ? this.flashOrder(g).indexOf(id) : -1;
-          game = { game: 'flash', round: g.round, times: [...t], avg: played ? flashScore(g, t) : undefined,
-            rank: m?.rank || (idx >= 0 ? idx + 1 : undefined), points: m?.pts };
           break;
         }
         case 'circle': {
@@ -1001,12 +826,12 @@ export class GameEngine {
     for (const r of s.players) { this.players.set(r.tag.id, r); this.byToken.set(r.token, r.tag.id); this.byEmp.set(r.tag.empNo, r.tag.id); }
     if (s.herd?.length) this.herd = s.herd;
     this.herdPlayed = new Set(s.herdPlayed ?? []);
-    this.stages = s.stages?.filter(x => GAME_ORDER.includes(x.game)) ?? [];
+    this.stages = addLevels(s.stages?.filter(x => GAME_ORDER.includes(x.game)) ?? []);
     if (!this.stages.length) this.stages = DEFAULT_STAGES();
     const ids = new Set(this.stages.map(x => x.id));
     this.completed = new Set(s.completed.filter(id => ids.has(id)));
     this.current = s.current && this.stages.some(x => x.id === s.current) ? s.current : null;
-    this.roomCode = s.roomCode; this.options = { raceMode: s.options.raceMode, herdPerRound: s.options.herdPerRound ?? HERD_PER_ROUND }; this.tagSeq = s.tagSeq;
+    this.roomCode = s.roomCode; this.options = { herdPerRound: s.options.herdPerRound ?? HERD_PER_ROUND }; this.tagSeq = s.tagSeq;
     this.phase = 'game' in s.phase && !GAME_ORDER.includes(s.phase.game) ? { kind: 'lobby' } : s.phase; this.prevRanks = new Map(s.prevRanks); this.g = null;
     this.dSnap = this.dAdmin = this.dSelfAll = true;
   }

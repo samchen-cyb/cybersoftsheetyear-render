@@ -8,13 +8,13 @@ import { getAudio, onAudioReady, type AudioGraph } from './audio';
 
 export const SCENES = [
   'lobby', 'rules', 'count', 'think', 'race', 'shear',
-  'wolfGreen', 'celebrate',
+  'celebrate',
 ] as const;
 export type Scene = typeof SCENES[number];
 
 export const SCENE_NAMES: Record<Scene, string> = {
   lobby: '進場大廳', rules: '規則說明', count: '數羊（羊群跳欄）', think: '作答思考（猜數量／羊群心理學）',
-  race: '羊羊賽跑', shear: '剪羊毛', wolfGreen: '閃電羊反應力',
+  race: '羊羊賽跑', shear: '剪羊毛',
   celebrate: '揭曉／頒獎／排行榜',
 };
 
@@ -33,10 +33,8 @@ export function sceneFor(s: Snapshot | null): Scene | null {
       switch (g.game) {
         case 'count': return g.sub === 'flock' ? 'count' : g.sub === 'answer' ? 'think' : 'celebrate';
         case 'herd': return g.sub === 'question' ? 'think' : 'celebrate';
-        case 'flash': return 'wolfGreen';
         case 'race': return 'race';
         case 'shear': return 'shear';
-        case 'icecream': return 'count';
         case 'circle': return 'think';
       }
     }
@@ -167,21 +165,6 @@ const TRACKS: Record<Scene, Track> = {
     ],
   },
   // Cartoon tip-toe in C major: waiting for the green light.
-  wolfGreen: {
-    bpm: 104,
-    voices: [
-      { inst: 'pluck', res: 8, gain: 0.9, seq: `
-        G4 . . E4 G4 . . E4 | A4 . . F4 A4 . . F4 | G4 . . E4 G4 . C5 . | B4 . A4 . G4 . . .` },
-      { inst: 'bell', res: 8, gain: 0.4, seq: `
-        . . . . . . . . | . . . . . . . . | . . . . . . . . | . . . . . . D6 -` },
-      { inst: 'bass', res: 8, seq: `
-        C3 . G2 . C3 . G2 . | F2 . C3 . F2 . C3 . | C3 . G2 . C3 . E3 . | G2 . D3 . G2 . B2 .` },
-      { inst: 'pad', res: 1, gain: 0.5, seq: 'C4+E4+G4 | F3+A3+C4 | C4+E4+G4 | G3+B3+D4' },
-      { inst: 'kick', res: 16, gain: 0.7, seq: 'x.......x.......' },
-      { inst: 'wood', res: 16, gain: 0.6, seq: '....o.......o...' },
-      { inst: 'hat', res: 16, gain: 0.6, seq: '..o...o...o...o.' },
-    ],
-  },
   // Bright fanfare for reveals, results and the winners.
   celebrate: {
     bpm: 120,
